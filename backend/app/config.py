@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +21,10 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from_email: str = ""
+    nexus_admin_user_ids: str = ""
+    nexus_default_role: Literal["analyst", "viewer"] = "analyst"
+    nexus_database_sources: str = ""
+    nexus_image_vision_model: str = ""
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 
