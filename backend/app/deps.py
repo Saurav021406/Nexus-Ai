@@ -1,4 +1,8 @@
-from fastapi import Header, HTTPException, Request, status
+from typing import Literal
+
+from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
+from app.config import settings
 from app.supabase_client import supabase_anon
 
 
@@ -16,7 +20,7 @@ async def get_current_user(request: Request, authorization: str | None = Header(
     token = authorization.removeprefix("Bearer ").strip()
 
     try:
-        user_response = supabase_anon.auth.get_user(token)
+        user_response = await run_in_threadpool(supabase_anon.auth.get_user, token)
     except Exception:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token"
@@ -28,4 +32,28 @@ async def get_current_user(request: Request, authorization: str | None = Header(
         )
 
     request.state.user_id = user_response.user.id
+    request.state.access_token = token
     return user_response.user
+
+
+Role = Literal["admin", "analyst", "viewer"]
+
+
+def user_role(user) -> Role:
+    admins = {value.strip() for value in settings.nexus_admin_user_ids.split(",")}
+    if str(user.id) in admins:
+        return "admin"
+    role = (getattr(user, "app_metadata", None) or {}).get("nexus_role")
+    return role if role in ("admin", "analyst", "viewer") else settings.nexus_default_role
+
+
+def require_editor(user=Depends(get_current_user)):
+    if user_role(user) == "viewer":
+        raise HTTPException(status_code=403, detail="This action requires an analyst or admin account.")
+    return user
+
+
+def require_admin(user=Depends(get_current_user)):
+    if user_role(user) != "admin":
+        raise HTTPException(status_code=403, detail="This action requires an admin account.")
+    return user
