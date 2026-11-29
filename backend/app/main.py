@@ -28,6 +28,10 @@ from app.routers import meeting_intelligence
 from app.routers import email_generator
 from app.routers import monitoring
 from app.routers import audit_logs
+from app.routers import team
+from app.routers import database
+from app.routers import presentations
+from app.routers import metrics
 from app.services.audit_logs import record_audit_event
 from app.services.monitoring import monitoring_loop
 
@@ -110,6 +114,10 @@ app.include_router(meeting_intelligence.router)
 app.include_router(email_generator.router)
 app.include_router(monitoring.router)
 app.include_router(audit_logs.router)
+app.include_router(team.router)
+app.include_router(database.router)
+app.include_router(presentations.router)
+app.include_router(metrics.router)
 
 
 @app.get("/")
