@@ -60,6 +60,28 @@ def test_analyze_meeting_returns_structured_notes(monkeypatch):
     assert "_consensus" not in response.json()
 
 
+def test_analyze_meeting_defaults_null_task_priority_to_medium(monkeypatch):
+    monkeypatch.setattr(
+        meeting_router,
+        "get_consensus_json",
+        lambda *_args, **_kwargs: {
+            "summary": "The team reviewed the plan.",
+            "tasks": [{"task": "Update the plan", "priority": None}],
+            "decisions": [],
+            "risks": [],
+            "open_questions": [],
+        },
+    )
+
+    response = TestClient(app).post(
+        "/meeting-intelligence/analyze",
+        json={"transcript": "Review the plan", "consent_to_ai_processing": True},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["tasks"][0]["priority"] == "medium"
+
+
 def test_analyze_meeting_rejects_transcripts_over_limit():
     response = TestClient(app).post(
         "/meeting-intelligence/analyze",
