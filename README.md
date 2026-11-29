@@ -47,10 +47,8 @@ Visit http://localhost:5173. You should see a login screen.
 ## 4. Verify the full chain
 
 1. On the login screen, click "Don't have an account? Sign up", enter any email/password (6+ chars), sign up.
-2. If email confirmation is off, you'll be logged in immediately. If it's on, check the email Supabase sends (via the Supabase dashboard's Auth logs if using a fake email).
-3. Once logged in, click **"Test full chain"**. You should see: `Backend confirmed you are: your@email.com (id: ...)`.
-
-If you see that message, Phase 1 is done: auth, frontend, backend, and database are all correctly wired together.
+2. If email confirmation is on, follow the link from Supabase before signing in.
+3. Once logged in, open **Import data**. An analyst can import a small CSV and open **Data profile**. The account menu shows the role returned by the backend.
 
 ## Troubleshooting
 
@@ -60,7 +58,7 @@ If you see that message, Phase 1 is done: auth, frontend, backend, and database 
 
 ## Live Monitoring email alerts
 
-The Live Monitoring tab creates in-app alerts when a KPI crosses its configured threshold. Browser notifications are optional and require granting permission in the tab; they appear while Nexus AI is open.
+The backend checks KPIs every five minutes while it is running. A threshold crossing creates one persistent alert until the KPI returns to normal. The signed-in workspace shows unread alerts across tools. Browser notifications require permission from **Live monitoring** and work while the workspace is open.
 
 To enable the per-monitor **Also email me** option, set these values in `backend/.env` and restart the backend:
 
@@ -74,4 +72,14 @@ SMTP_FROM_EMAIL=
 
 The SMTP server must support STARTTLS on the configured port. Email alerts are sent to the signed-in Supabase account address and only for monitors where email delivery was explicitly enabled. SMTP credentials belong only in the backend environment; do not put them in the frontend or commit them.
 
-Run `backend/monitoring_tables.sql` in the Supabase SQL Editor to create or update the monitoring tables before creating monitors. `backend/monitoring_demo_kpi.sql` provides a sample KPI table for testing..
+Run `backend/monitoring_tables.sql` in the Supabase SQL Editor before deploying the updated backend. It installs the database function that records each threshold crossing. `backend/monitoring_demo_kpi.sql` provides a sample source.
+
+## Workspace features
+
+- **PowerPoint.** Use **PowerPoint** for an editable deck from source notes or export an approved report from **AI analysis**. Deck generation uses the project's configured AI providers.
+- **Team access.** Set `NEXUS_ADMIN_USER_IDS` to the comma-separated Supabase Auth user IDs of workspace admins. In **Team access**, admins can assign analyst or viewer access. Analysts can import and run workflows. Viewers can open their own datasets and use read-only tools. Set `NEXUS_DEFAULT_ROLE=viewer` if unassigned accounts should start with viewer access. Run `backend/workspace_permissions.sql` to keep app-owned tables and the `datasets` bucket behind the API. It also provisions the report versions table if needed. Assigning roles does not share datasets across accounts.
+- **Language and voice.** The workspace navigation, import and PowerPoint controls, and dataset chat support English, Hindi, and Spanish. Existing specialist panels still include English copy. In **Ask your data**, choose **Dictate** to draft a question and **Read reply** to hear the answer. Dictation and available voices depend on the browser and operating system.
+- **Uploads.** JSON accepts an object, an array of records, or an object with a `records` array. ZIP supports up to 25 entries and 100 MB uncompressed. It combines tabular files with matching columns or indexes its documents and images together. PNG, JPEG, and WebP show image dimensions by default. To extract visible text and describe content, set `OPENAI_API_KEY` and `NEXUS_IMAGE_VISION_MODEL` to a configured image-capable model. When enabled, image uploads are sent to that provider during extraction.
+- **Database snapshots.** In `backend/.env`, set `NEXUS_DATABASE_SOURCES=user_sales:order_date,revenue;user_inventory:sku,quantity`. Sources are public-schema tables or security-invoker views with a `user_id` column. Grant authenticated users read access to the published projection and apply RLS so each account can read its own rows. Imports use the user's token, return up to 1,000 rows per snapshot, and enter the same dataset workflow as file uploads.
+- **Compare runs or versions.** Open **Root cause** and choose **Compare runs or versions**. Pick a grouping column and two values. Compare row counts, sums, averages, or the percentage of records matching a selected answer. Add a breakdown column to see each segment's contribution to the overall difference. **Compare date periods** remains available for time-based analysis.
+- **Dataset readiness.** In **Data Profile**, see which tools fit the active dataset and open them directly. Use **Set a date column** to check a text date format and save it for date comparisons and forecasting. The saved setting stays with the dataset when it is reopened from history, and the source file is unchanged.
