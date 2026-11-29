@@ -41,7 +41,7 @@ from app.agents.domain_gate import check_domain_relevance
 from app.agents.events import make_event
 from app.agents.manager_v2 import run_manager_v2
 from app.agents.state import WorkflowState
-from app.deps import get_current_user
+from app.deps import get_current_user, require_editor
 from app.services import approvals
 from app.services.datasets import (
     build_data_summary,
@@ -191,7 +191,7 @@ def _create_pending_approval(final_state: WorkflowState, user_id: str) -> dict |
         return None
 
 
-@router.post("/run")
+@router.post("/run", dependencies=[Depends(require_editor)])
 async def run_agent(payload: AgentRunRequest, user=Depends(get_current_user)):
     if not payload.query.strip():
         raise HTTPException(status_code=400, detail="query is required")
@@ -216,7 +216,7 @@ async def run_agent(payload: AgentRunRequest, user=Depends(get_current_user)):
     }
 
 
-@router.post("/run/stream")
+@router.post("/run/stream", dependencies=[Depends(require_editor)])
 async def run_agent_stream(payload: AgentRunRequest, user=Depends(get_current_user)):
     """Section 30: live workflow progress. Same work as /agent/run, but
     streams a Server-Sent-Events line per stage as it actually happens
