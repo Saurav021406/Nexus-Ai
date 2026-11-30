@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Welcome to Nexus AI</title>
+</head>
+<body style="margin:0;padding:0;background:#f2f7f5;color:#16312b;font-family:Arial,sans-serif">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0">
+    Confirm your email to finish setting up your Nexus AI account.
+  </div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#f2f7f5">
+    <tr>
+      <td align="center" style="padding:36px 16px">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+          style="max-width:540px;background:#ffffff;border:1px solid #cfdfda;border-radius:16px">
+          <tr>
+            <td style="padding:32px 28px">
+              <p style="margin:0 0 20px;color:#14614c;font-size:15px;font-weight:bold">Nexus AI</p>
+              <h1 style="margin:0 0 14px;color:#16312b;font-size:28px;line-height:1.2">Welcome to Nexus AI</h1>
+              <p style="margin:0 0 24px;color:#344b44;font-size:16px;line-height:1.6">
+                Confirm your email to finish creating your account. Once you’re in, you can import a dataset, ask questions, and turn your findings into a PowerPoint.
+              </p>
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td bgcolor="#16624e" style="border-radius:8px">
+                    <a href="{{ .ConfirmationURL }}"
+                      style="display:inline-block;padding:14px 22px;border-radius:8px;background:#16624e;color:#ffffff;font-size:16px;font-weight:bold;text-decoration:none">
+                      Confirm my email
+                    </a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:24px 0 8px;color:#344b44;font-size:14px;line-height:1.5">
+                If the button doesn’t work, copy this link into your browser:
+              </p>
+              <p style="margin:0;color:#14614c;font-size:13px;line-height:1.5;overflow-wrap:anywhere;word-break:break-all">
+                {{ .ConfirmationURL }}
+              </p>
+              <p style="margin:24px 0 0;padding-top:16px;border-top:1px solid #e0eae6;color:#52665f;font-size:13px;line-height:1.5">
+                If you didn’t create a Nexus AI account, you can ignore this email.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
