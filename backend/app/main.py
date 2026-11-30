@@ -32,6 +32,9 @@ from app.routers import team
 from app.routers import database
 from app.routers import presentations
 from app.routers import metrics
+from app.routers import signup
+from app.routers import account
+from app.routers import operations
 from app.services.audit_logs import record_audit_event
 from app.services.monitoring import monitoring_loop
 
@@ -59,6 +62,8 @@ async def _write_audit_event(request: Request, status_code: int, duration_ms: in
 
     route = request.scope.get("route")
     endpoint = getattr(route, "path", request.url.path)
+    if endpoint.startswith("/operations/"):
+        return
     action = f"{request.method} {endpoint}"
     await run_in_threadpool(
         record_audit_event,
@@ -78,10 +83,13 @@ async def audit_authenticated_mutations(request: Request, call_next):
     except Exception:
         duration_ms = int((time.perf_counter() - started_at) * 1000)
         await _write_audit_event(request, 500, duration_ms)
+        await run_in_threadpool(operations.record_event, "server_error", "api")
         raise
 
     duration_ms = int((time.perf_counter() - started_at) * 1000)
     await _write_audit_event(request, response.status_code, duration_ms)
+    if response.status_code >= 500 and not request.url.path.startswith("/operations/"):
+        await run_in_threadpool(operations.record_event, "server_error", "api")
     return response
 
 
@@ -91,6 +99,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 
 app.include_router(health.router)
@@ -118,6 +127,9 @@ app.include_router(team.router)
 app.include_router(database.router)
 app.include_router(presentations.router)
 app.include_router(metrics.router)
+app.include_router(signup.router)
+app.include_router(account.router)
+app.include_router(operations.router)
 
 
 @app.get("/")
