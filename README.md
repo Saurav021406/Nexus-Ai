@@ -10,7 +10,7 @@ This project has grown beyond the original foundation phase and includes AutoML,
    - `Project URL`
    - `publishable` key (preferred; the app retains support for the legacy `anon public` key)
    - `service_role` key (keep this secret — backend only, never in frontend code)
-4. Go to **Authentication → Providers** and make sure **Email** is enabled (it is by default). For now leave "Confirm email" on or off, your choice — off is easier while developing.
+4. In **Authentication → Sign In / Providers**, enable **Email**. To send new users a welcome and verification email, follow the welcome email setup below.
 
 ## 2. Backend setup (VS Code, terminal 1)
 
@@ -44,17 +44,45 @@ npm run dev
 
 Visit http://localhost:5173. You should see a login screen.
 
+Sign-in and signup offer email and password, plus GitHub when it is enabled under **Authentication → Sign In / Providers** in the configured Supabase project.
+
+### Bot protection and two-factor authentication
+
+1. Create a Cloudflare Turnstile widget for the site's hostname. Put its public site key in `frontend/.env` as `VITE_TURNSTILE_SITE_KEY`.
+2. Build and deploy the frontend with that key, then enable CAPTCHA protection in Supabase **Authentication → Bot and Abuse Protection**, select **Turnstile**, and enter the matching secret key there. Keep the secret in Supabase. The hosted project validates tokens for email sign-in, signup, confirmation resends and reset link requests.
+3. For isolated local testing, use Cloudflare's documented test key pair with a separate test Auth project. Use real widget keys on the live project.
+4. Confirm Supabase project Auth allows app authenticator (TOTP) enrollment and verification. In Nexus AI, open **Account settings → Two-factor authentication → Add authenticator**, scan the QR code and verify a code. On the next sign-in, the app prompts for a fresh code. The FastAPI backend requires an AAL2 session for accounts with a verified factor.
+
+### Publish public pages
+
+Set `VITE_PUBLIC_SITE_URL` to the deployment's public HTTPS origin before running `npm run build`. The build generates page-specific metadata, absolute social preview URLs, a sitemap, and robots rules. Publish `frontend/dist` and configure the host to serve the generated route files and return `404.html` with a 404 status for unknown URLs. With no public origin, the build keeps its crawler block in place. The support and privacy inbox defaults to `welcometonexusai@gmail.com` and can be configured with `VITE_PRIVACY_CONTACT_EMAIL`.
+
+For a single HTTPS service, build the root `Dockerfile` with `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_TURNSTILE_SITE_KEY`, and `VITE_PUBLIC_SITE_URL` as public build arguments. Configure the backend values from `backend/.env.example` as private runtime variables on the host. The service serves the frontend at `/` and the FastAPI backend at `/api`. Use `/api/health` as its health check. Keep at least one backend process running when monitoring rules need to run continuously.
+
+In Cloudflare Turnstile, add the public hostname to the widget. In Supabase URL Configuration, use the stable deployment origin as the public Site URL and allow the app origin and its password reset URL ending in `/?mode=reset-password`. For a temporary phone preview, add its exact redirects to the allowlist and keep the regular Site URL.
+
 ## 4. Verify the full chain
 
 1. On the login screen, click "Don't have an account? Sign up", enter any email/password (6+ chars), sign up.
-2. If email confirmation is on, follow the link from Supabase before signing in.
-3. Once logged in, open **Import data**. An analyst can import a small CSV and open **Data profile**. The account menu shows the role returned by the backend.
+2. If email confirmation is on, follow the link from Supabase. New accounts then complete the profile before entering the workspace.
+3. Open **Import data**. An analyst can import a small CSV and open **Data profile**. The account menu shows the role returned by the backend.
 
 ## Troubleshooting
 
 - **CORS error in browser console**: check `CORS_ORIGINS` in `backend/.env` includes `http://localhost:5173`.
 - **401 on /me**: session token might not be attached yet — refresh the page after signing in, or check that `VITE_SUPABASE_URL`/`VITE_SUPABASE_PUBLISHABLE_KEY` match your project exactly.
 - **Backend won't start**: confirm `.env` exists in `backend/` (not just `.env.example`) and all three Supabase values are filled in.
+
+## Welcome email for new accounts
+
+The welcome message doubles as the email confirmation for new email-and-password accounts. After signing up, users see **Check your inbox** and can request a fresh link. After confirming, the link returns them to the workspace.
+
+After a new signup confirms their email, the app asks for a name and an optional profession and saves them as profile metadata in Supabase. Before sending the email, the backend checks whether the domain accepts mail using Google Public DNS over HTTPS. The lookup sends only the domain. The confirmation link verifies access to the individual inbox, including when DNS is unavailable.
+
+1. In **Authentication → SMTP Settings**, configure your email provider and authorized sender so Supabase can deliver to Gmail and other inboxes. Supabase’s built-in mailer restricts delivery to project team addresses. Supabase Auth has its own SMTP settings. If your provider allows it, you can use the sender already configured for monitoring alerts.
+2. In **Supabase Dashboard → Authentication → Email Templates → Confirm sign up**, set the subject to **Welcome to Nexus AI. Confirm your email** and paste the HTML from `supabase/templates/welcome-confirm.html`. Keep the `{{ .ConfirmationURL }}` placeholders so Supabase can insert a link for each user.
+3. In **Authentication → URL Configuration**, set the **Site URL** to your deployed app and allow its exact URL. Add `http://localhost:5173` for local testing. A confirmation link that returns to localhost must be opened on the machine running the app. Then enable **Confirm email** in **Authentication → Sign In / Providers**.
+4. Sign up with a fresh Gmail address, open the welcome email, and follow the confirmation link. Check Spam if the message doesn’t appear.
 
 ## Live Monitoring email alerts
 
@@ -74,6 +102,25 @@ The SMTP server must support STARTTLS on the configured port. Email alerts are s
 
 Run `backend/monitoring_tables.sql` in the Supabase SQL Editor before deploying the updated backend. It installs the database function that records each threshold crossing. `backend/monitoring_demo_kpi.sql` provides a sample source.
 
+## Account and operating controls
+
+- Apply `supabase/migrations/20261129204618_app_reliability.sql` after the existing application tables are provisioned. The migration restricts direct client access to app-owned tables and the uploads bucket, adds cascading account ownership, and installs first-party diagnostics with an admin-only summary under **Usage**. Database connector projections are configured separately and continue to use their own RLS policies.
+- **Account settings** has a permanent delete action for the signed-in account. It requires typing `DELETE` and signing in within the previous 15 minutes. It removes the account’s uploaded files and current workspace rows. It leaves prior backups to the operator’s configured retention schedule.
+- Signup and password reset use Supabase Auth’s email and request limits. The backend also limits domain checks, uploads, and analysis requests, and returns `429` with `Retry-After`. The backend limits apply per process. Use a shared limiter or gateway policy before scaling across several API workers.
+- The `/privacy` and `/terms` pages describe the current app behavior. Review the wording for your deployment, set `VITE_PRIVACY_CONTACT_EMAIL` to your public support inbox, and confirm applicable notice and retention requirements before opening the app to outside users. Unrecognized app paths render a 404 screen. Configure your production static host to serve the SPA on direct navigation to these routes.
+
+### Database backups on the Free plan
+
+Install PostgreSQL client tools compatible with the hosted server. In the runner's PostgreSQL service file, create a profile such as `nexus-backup` using the direct connection or session pooler from Supabase **Connect**. Use the project’s verified TLS settings and keep its password in the runner’s protected password file or secret store. The backup script accepts a profile name and does not take a connection password as an argument.
+
+From this repository, run the following on a trusted runner with an encrypted backup destination outside the repository. Add `-Plan` to verify the destination and profile name without connecting.
+
+```powershell
+pwsh -File backend/scripts/backup-database.ps1 -PgService nexus-backup -BackupDirectory 'E:\NexusAiBackups'
+```
+
+The script lists the archive successfully before publishing it. Configure a recurring run in the runner’s scheduler and periodically restore into a disposable, isolated project to prove recovery works. Store a protected off-site copy and set a retention schedule. Export the Supabase Storage objects separately so the backed-up metadata can be paired with the uploaded files. Database archives do not contain the object bytes. Supabase’s project settings and OAuth or SMTP credentials also have their own configuration and recovery process.
+
 ## Workspace features
 
 - **PowerPoint.** Use **PowerPoint** for an editable deck from source notes or export an approved report from **AI analysis**. Deck generation uses the project's configured AI providers.
@@ -83,3 +130,6 @@ Run `backend/monitoring_tables.sql` in the Supabase SQL Editor before deploying 
 - **Database snapshots.** In `backend/.env`, set `NEXUS_DATABASE_SOURCES=user_sales:order_date,revenue;user_inventory:sku,quantity`. Sources are public-schema tables or security-invoker views with a `user_id` column. Grant authenticated users read access to the published projection and apply RLS so each account can read its own rows. Imports use the user's token, return up to 1,000 rows per snapshot, and enter the same dataset workflow as file uploads.
 - **Compare runs or versions.** Open **Root cause** and choose **Compare runs or versions**. Pick a grouping column and two values. Compare row counts, sums, averages, or the percentage of records matching a selected answer. Add a breakdown column to see each segment's contribution to the overall difference. **Compare date periods** remains available for time-based analysis.
 - **Dataset readiness.** In **Data Profile**, see which tools fit the active dataset and open them directly. Use **Set a date column** to check a text date format and save it for date comparisons and forecasting. The saved setting stays with the dataset when it is reopened from history, and the source file is unchanged.
+- **Verified chat calculations.** In **Ask your data**, enable **Show calculation** and ask a tabular question. Open the formula, filters, group results, and supporting rows, or download the evidence CSV. Grouped questions and complex filters use the configured AI providers to interpret the question. Nexus AI computes the numeric result from the dataset.
+- **Custom metrics.** Use **Custom metrics** to define a count, sum, average, matching rate, or percentage ratio of sums. Save the definition with the dataset and reuse it in a grouped chart or in **Root cause → Compare runs or versions**.
+- **Review data quality fixes.** In **Clean data**, scan for exact duplicates, label variants, and invalid numeric values. Set an allowed range when you know the business rule. Select findings, preview their changes, and save a separate cleaned version to download.
