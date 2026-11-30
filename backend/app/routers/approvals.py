@@ -14,7 +14,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.deps import get_current_user
+from app.deps import get_current_user, require_editor
 from app.services import approvals
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
@@ -31,7 +31,7 @@ class RejectApprovalRequest(BaseModel):
     reason: str
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(require_editor)])
 async def create_approval(payload: CreateApprovalRequest, user=Depends(get_current_user)):
     try:
         return approvals.create_version(
@@ -46,7 +46,7 @@ async def list_approvals(resource_type: str, resource_id: str, user=Depends(get_
     return {"versions": approvals.list_versions(resource_type, resource_id, user.id)}
 
 
-@router.post("/{approval_id}/approve")
+@router.post("/{approval_id}/approve", dependencies=[Depends(require_editor)])
 async def approve(approval_id: str, user=Depends(get_current_user)):
     try:
         return approvals.set_status(approval_id, user.id, "approved")
@@ -54,7 +54,7 @@ async def approve(approval_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail=f"Approval not found: {e}")
 
 
-@router.post("/{approval_id}/reject")
+@router.post("/{approval_id}/reject", dependencies=[Depends(require_editor)])
 async def reject(approval_id: str, payload: RejectApprovalRequest, user=Depends(get_current_user)):
     if not payload.reason.strip():
         raise HTTPException(status_code=400, detail="A rejection reason is required")
