@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError
 
-from app.deps import get_current_user
+from app.deps import get_current_user, limit_analysis
 from app.services.consensus import get_consensus_json
 
 router = APIRouter(prefix="/email-generator", tags=["email-generator"])
@@ -29,7 +29,7 @@ class EmailDraft(BaseModel):
     body: str = Field(min_length=1, max_length=12_000)
 
 
-@router.post("/generate")
+@router.post("/generate", dependencies=[Depends(limit_analysis)])
 async def generate_email_draft(payload: EmailDraftRequest, _user=Depends(get_current_user)):
     if not payload.consent_to_ai_processing:
         raise HTTPException(

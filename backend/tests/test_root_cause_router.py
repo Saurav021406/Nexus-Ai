@@ -85,3 +85,24 @@ def test_analyze_endpoint_respects_explicit_segment_columns(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["segment_columns_analyzed"] == ["region"]
+
+
+def test_group_endpoints_read_the_users_dataset_and_need_no_dates(monkeypatch):
+    df = pd.DataFrame({"Version": ["first", "second", "second"], "Passed": ["Yes", "Yes", "No"]})
+
+    def load(dataset_id, user_id):
+        assert dataset_id == "dataset"
+        assert user_id == FakeUser.id
+        return df
+
+    monkeypatch.setattr(root_cause_router, "get_dataset_dataframe", load)
+    client = TestClient(app)
+    options = client.post("/root-cause/comparison/values", json={"dataset_id": "dataset", "column": "Version"})
+    assert options.json()["values"] == [{"value": "first", "rows": 1}, {"value": "second", "rows": 2}]
+
+    result = client.post("/root-cause/compare", json={
+        "dataset_id": "dataset", "group_column": "Version", "baseline": "first", "comparison": "second",
+        "metric": {"kind": "rate", "column": "Passed", "value": "Yes"},
+    })
+    assert result.status_code == 200
+    assert result.json()["change"] == -50

@@ -49,12 +49,7 @@ export default function MeetingIntelligence() {
 
   return (
     <div className="nexus-tool">
-      <div className="nexus-tool__intro">
-        <h3 className="text-lg font-semibold text-white">Meeting Intelligence</h3>
-        <p className="mt-1 text-sm text-slate-400">
-          Turn a transcript into a concise summary, action items, decisions, risks, and open questions.
-        </p>
-      </div>
+      <p className="nexus-page-note">Turn a transcript into a summary, action items, decisions, and open questions.</p>
 
       <form onSubmit={analyzeTranscript} className="nexus-tool__form space-y-5">
         <label className="block space-y-2 text-sm text-slate-300">

@@ -31,7 +31,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 import pandas as pd
 
-from app.deps import get_current_user
+from app.deps import get_current_user, require_editor
 from app.services import approvals, automl
 from app.services.datasets import get_dataset_dataframe
 from app.services.rate_limiter import rate_limit
@@ -179,7 +179,7 @@ async def list_automl_versions(dataset_id: str, user=Depends(get_current_user)):
     }
 
 
-@router.post("/run", dependencies=[Depends(rate_limit("automl_run", max_requests=5, window_seconds=60))])
+@router.post("/run", dependencies=[Depends(require_editor), Depends(rate_limit("automl_run", max_requests=5, window_seconds=60))])
 async def run_automl(payload: AutoMLRunRequest, user=Depends(get_current_user)):
     return await run_in_threadpool(
         _run_automl,

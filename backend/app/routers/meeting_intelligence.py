@@ -6,9 +6,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
-from app.deps import get_current_user
+from app.deps import get_current_user, limit_analysis
 from app.services.consensus import get_consensus_json
 
 router = APIRouter(prefix="/meeting-intelligence", tags=["meeting-intelligence"])
@@ -27,6 +27,11 @@ class MeetingTask(BaseModel):
     deadline: str | None = None
     priority: Literal["high", "medium", "low"] = "medium"
 
+    @field_validator("priority", mode="before")
+    @classmethod
+    def default_missing_priority(cls, value):
+        return "medium" if value is None else value
+
 
 class MeetingRisk(BaseModel):
     risk: str = Field(min_length=1, max_length=500)
@@ -42,7 +47,7 @@ class MeetingAnalysis(BaseModel):
     open_questions: list[str] = Field(default_factory=list, max_length=50)
 
 
-@router.post("/analyze")
+@router.post("/analyze", dependencies=[Depends(limit_analysis)])
 async def analyze_meeting(payload: MeetingAnalysisRequest, _user=Depends(get_current_user)):
     if not payload.consent_to_ai_processing:
         raise HTTPException(

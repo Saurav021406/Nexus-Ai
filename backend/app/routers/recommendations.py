@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app.deps import get_current_user
+from app.deps import get_current_user, limit_analysis
 from app.services.datasets import get_dataset_dataframe
 from app.services.recommendations import recommend_products
 
@@ -22,7 +22,7 @@ class RecommendationRequest(BaseModel):
     limit: int = Field(default=10, ge=1, le=20)
 
 
-@router.post("/generate")
+@router.post("/generate", dependencies=[Depends(limit_analysis)])
 async def generate_recommendations(payload: RecommendationRequest, user=Depends(get_current_user)):
     def _run() -> dict:
         dataframe = get_dataset_dataframe(payload.dataset_id, user.id)

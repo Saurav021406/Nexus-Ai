@@ -1,16 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
-import _createPlotlyComponent from 'react-plotly.js/factory'
-import Plotly from 'plotly.js-dist-min'
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react'
 import { supabase } from '../lib/supabaseClient'
 import RecommendationEngine from './RecommendationEngine'
 import MeetingIntelligence from './MeetingIntelligence'
 import EmailGenerator from './EmailGenerator'
 import LiveMonitoring from './LiveMonitoring'
 import AuditLogs from './AuditLogs'
+import ImportSource from './ImportSource'
+import TeamAccess from './TeamAccess'
+import Presentations from './Presentations'
+import GroupComparison from './GroupComparison'
+import DatasetReadiness, { type DateMapping } from './DatasetReadiness'
+import CalculationEvidence, { type Calculation } from './CalculationEvidence'
+import CustomMetrics, { type SavedMetric } from './CustomMetrics'
+import QualityReview from './QualityReview'
+import WorkspaceNavigation, { type WorkspaceTool } from './WorkspaceNavigation'
+import { labels, locales, type Locale, type WorkspaceRole } from '../lib/locale'
+import { speak, useVoice } from '../lib/useVoice'
 
-// FIX: Unwrap the function if Vite nested it inside a '.default' property
-const createPlotlyComponent = (_createPlotlyComponent as any).default || _createPlotlyComponent
-const Plot = createPlotlyComponent(Plotly as any)
+const WorkspacePlot = lazy(() => import('./WorkspacePlot'))
+
+function Plot(props: ComponentProps<typeof WorkspacePlot>) {
+  return <Suspense fallback={<p role="status" className="p-4 text-sm text-slate-400">Loading chart…</p>}>
+    <WorkspacePlot {...props} />
+  </Suspense>
+}
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL as string
 
@@ -20,10 +33,10 @@ interface ColumnInfo {
   missing_count: number
   missing_pct: number
   unique_count: number
-  stats?: { mean: number; min: number; max: number; std: number }
+  stats?: { mean: number | null; min: number | null; max: number | null; std: number | null }
 }
 
-interface AnalysisResult {
+export interface AnalysisResult {
   dataset_id: string
   filename: string
   kind?: 'tabular' | 'document'
@@ -34,7 +47,10 @@ interface AnalysisResult {
   columns?: ColumnInfo[]
   preview_rows?: Record<string, string>[]
   // Document fields - present when kind is 'document' (PDF/Word upload)
-  document_type?: 'pdf' | 'docx'
+  document_type?: 'pdf' | 'docx' | 'image' | 'zip'
+  width?: number | null
+  height?: number | null
+  vision_used?: boolean | null
   page_count?: number | null
   paragraph_count?: number | null
   word_count?: number
@@ -42,6 +58,8 @@ interface AnalysisResult {
   text_preview?: string
   extracted_text?: string
   chunks_ingested?: number | null
+  date_mapping?: DateMapping | null
+  custom_metrics?: SavedMetric[]
 }
 
 interface DomainResult {
@@ -223,6 +241,8 @@ interface ChatConsensus {
 interface ChatMessage {
   role: 'user' | 'assistant'
   content: string
+  locale?: Locale
+  calculation?: Calculation
   sources?: ChatSource[] | null
   consensus?: ChatConsensus | null
 }
@@ -409,7 +429,7 @@ interface CleanReport {
   after: { row_count: number; missing_values: number; duplicate_rows: number }
 }
 
-interface CleanResult {
+export interface CleanResult {
   dataset_id: string
   filename: string
   report: CleanReport
@@ -463,12 +483,13 @@ interface VizGenerateResponse {
   interpreted: boolean
 }
 
-export type WorkspaceTab = 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage'
+export type WorkspaceTab = 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics'
 
 interface UploadDatasetProps {
   activeTab: WorkspaceTab
   onTabChange: (tab: WorkspaceTab) => void
-  onDatasetAvailabilityChange: (hasDataset: boolean) => void
+  locale: Locale
+  role: WorkspaceRole
 }
 
 async function authHeader() {
@@ -646,10 +667,14 @@ function ArrowIcon() {
 export default function UploadDataset({
   activeTab,
   onTabChange,
-  onDatasetAvailabilityChange,
+  locale,
+  role,
 }: UploadDatasetProps) {
-  const [uploading, setUploading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const t = labels[locale]
+  const canEdit = role !== 'viewer'
+  const [autoSpeak, setAutoSpeak] = useState(false)
+  const [verifyCalculation, setVerifyCalculation] = useState(false)
+  const voice = useVoice(activeTab === 'chat', locales[locale].speech)
   const [result, setResult] = useState<AnalysisResult | null>(null)
 
   const [detecting, setDetecting] = useState(false)
@@ -665,7 +690,7 @@ export default function UploadDataset({
   const [reportGenerating, setReportGenerating] = useState(false)
   const [reportError, setReportError] = useState<string | null>(null)
   const [reportContent, setReportContent] = useState<ReportContent | null>(null)
-  const [reportDownloading, setReportDownloading] = useState<'pdf' | 'docx' | null>(null)
+  const [reportDownloading, setReportDownloading] = useState<'pdf' | 'docx' | 'pptx' | null>(null)
   const [reportEditingSummary, setReportEditingSummary] = useState(false)
   const [showAgentDiscussion, setShowAgentDiscussion] = useState(false)
 
@@ -686,12 +711,18 @@ export default function UploadDataset({
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
+  const chatRequest = useRef<AbortController | null>(null)
+  const chatVisible = useRef(activeTab === 'chat')
+  useEffect(() => { chatVisible.current = activeTab === 'chat' }, [activeTab])
+  useEffect(() => () => chatRequest.current?.abort(), [])
   const [chatError, setChatError] = useState<string | null>(null)
   const [activeSource, setActiveSource] = useState<ChatSource | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
 
   const [forecastColumns, setForecastColumns] = useState<ForecastColumnsInfo | null>(null)
   const [forecastColumnsError, setForecastColumnsError] = useState<string | null>(null)
+  const forecastRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => forecastRequest.current?.abort(), [])
   const [automlTargetColumn, setAutomlTargetColumn] = useState('')
   const [automlProblemType, setAutomlProblemType] = useState<'auto' | 'classification' | 'regression'>('auto')
   const [automlTuneHyperparameters, setAutomlTuneHyperparameters] = useState(false)
@@ -719,6 +750,7 @@ export default function UploadDataset({
   const [detectingAnomalies, setDetectingAnomalies] = useState(false)
   const [anomalyError, setAnomalyError] = useState<string | null>(null)
   const [anomalyResult, setAnomalyResult] = useState<AnomalyResult | null>(null)
+  const [rootCauseMode, setRootCauseMode] = useState<'dates' | 'groups' | null>(null)
   const [rootCauseMetricColumn, setRootCauseMetricColumn] = useState('')
   const [rootCauseDateColumn, setRootCauseDateColumn] = useState('')
   const [rootCauseAggregation, setRootCauseAggregation] = useState<'sum' | 'mean'>('sum')
@@ -727,6 +759,11 @@ export default function UploadDataset({
   const [rootCauseRunning, setRootCauseRunning] = useState(false)
   const [rootCauseError, setRootCauseError] = useState<string | null>(null)
   const [rootCauseResult, setRootCauseResult] = useState<RootCauseResult | null>(null)
+  const rootCauseRequest = useRef<AbortController | null>(null)
+  const suggestedDateColumn = result?.date_mapping?.column ??
+    result?.columns?.find((column) => column.dtype === 'datetime')?.name ?? ''
+  const selectedRootCauseMode = rootCauseMode ?? (suggestedDateColumn ? 'dates' : 'groups')
+  useEffect(() => () => rootCauseRequest.current?.abort(), [])
   const [scenarioAdjustments, setScenarioAdjustments] = useState<ScenarioAdjustmentRow[]>([
     { column: '', type: 'percent', value: '' },
   ])
@@ -786,7 +823,31 @@ export default function UploadDataset({
   const [dashboardLoading, setDashboardLoading] = useState(false)
   const [dashboardError, setDashboardError] = useState<string | null>(null)
 
+  function resetForecast() {
+    forecastRequest.current?.abort()
+    forecastRequest.current = null
+    setForecasting(false)
+    setForecastColumns(null)
+    setForecastColumnsError(null)
+    setForecastResult(null)
+    setForecastError(null)
+    setSelectedTarget('')
+  }
+
   function resetDownstreamState() {
+    rootCauseRequest.current?.abort()
+    rootCauseRequest.current = null
+    setRootCauseRunning(false)
+    setRootCauseMode(null)
+    setRootCauseMetricColumn('')
+    setRootCauseDateColumn('')
+    setRootCauseSegmentColumns([])
+    setRootCauseResult(null)
+    setRootCauseError(null)
+    chatRequest.current?.abort()
+    chatRequest.current = null
+    setAsking(false)
+    setActiveSource(null)
     setDomainResult(null)
     setDomainError(null)
     setAgentResult(null)
@@ -798,11 +859,7 @@ export default function UploadDataset({
     setMessages([])
     setExpandedReasoning(new Set())
     setChatError(null)
-    setForecastColumns(null)
-    setForecastColumnsError(null)
-    setForecastResult(null)
-    setForecastError(null)
-    setSelectedTarget('')
+    resetForecast()
     setQualityReport(null)
     setQualityError(null)
     setCleanResult(null)
@@ -872,42 +929,32 @@ export default function UploadDataset({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab])
 
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
-
-    setUploading(true)
-    setError(null)
-    setResult(null)
-    onDatasetAvailabilityChange(false)
+  function loadImportedSource(data: AnalysisResult) {
     resetDownstreamState()
+    setResult(data)
+    setRootCauseDateColumn(
+      data.date_mapping?.column ?? data.columns?.find((column) => column.dtype === 'datetime')?.name ?? '',
+    )
+    onTabChange('profile')
+  }
 
-    try {
-      const headers = await authHeader()
-      const formData = new FormData()
-      formData.append('file', file)
+  function openComparison(mode: 'dates' | 'groups') {
+    setRootCauseMode(mode)
+    if (mode === 'dates' && suggestedDateColumn) setRootCauseDateColumn(suggestedDateColumn)
+    onTabChange('root-cause')
+  }
 
-      const response = await fetch(`${API_BASE_URL}/datasets/upload`, {
-        method: 'POST',
-        headers,
-        body: formData,
-      })
-
-      if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}))
-        throw new Error(errBody.detail || `Upload failed (${response.status})`)
-      }
-
-      const data = await response.json()
-      setResult(data)
-      onDatasetAvailabilityChange(true)
-      onTabChange('profile')
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setUploading(false)
-      e.target.value = ''
-    }
+  function updateDateMapping(mapping: DateMapping | null) {
+    if (!result) return
+    setResult((current) => current?.dataset_id === result.dataset_id ? { ...current, date_mapping: mapping } : current)
+    rootCauseRequest.current?.abort()
+    rootCauseRequest.current = null
+    setRootCauseRunning(false)
+    setRootCauseDateColumn(mapping?.column ?? result.columns?.find((column) => column.dtype === 'datetime')?.name ?? '')
+    setRootCauseMode(null)
+    setRootCauseResult(null)
+    setRootCauseError(null)
+    resetForecast()
   }
 
   async function handleDetectDomain() {
@@ -1194,7 +1241,7 @@ export default function UploadDataset({
     }
   }
 
-  async function handleDownloadReport(format: 'pdf' | 'docx') {
+  async function handleDownloadReport(format: 'pdf' | 'docx' | 'pptx') {
     if (!reportContent || reportContent.approval_status !== 'approved') return
     setReportDownloading(format)
     setReportError(null)
@@ -1204,7 +1251,7 @@ export default function UploadDataset({
       const response = await fetch(`${API_BASE_URL}/report/${format}`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ report: reportContent, report_id: reportContent.id }),
+        body: JSON.stringify({ report_id: reportContent.id }),
       })
 
       if (!response.ok) {
@@ -1261,7 +1308,9 @@ export default function UploadDataset({
 
   async function handleAskQuestion(e: React.FormEvent) {
     e.preventDefault()
-    if (!result || !question.trim() || asking) return
+    if (!result || !question.trim() || asking || voice.listening || chatRequest.current) return
+    const controller = new AbortController()
+    chatRequest.current = controller
 
     const userMessage: ChatMessage = { role: 'user', content: question.trim() }
     const nextMessages = [...messages, userMessage]
@@ -1274,10 +1323,13 @@ export default function UploadDataset({
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/chat`, {
         method: 'POST',
+        signal: controller.signal,
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dataset_id: result.dataset_id,
           question: userMessage.content,
+          language: locale,
+          verify_calculation: result.kind !== 'document' && verifyCalculation,
           history: nextMessages.slice(0, -1),
         }),
       })
@@ -1288,51 +1340,62 @@ export default function UploadDataset({
       }
 
       const data = await response.json()
+      if (controller.signal.aborted) return
+      if (autoSpeak && chatVisible.current) speak(data.answer, locales[locale].speech)
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', content: data.answer, sources: data.sources ?? null, consensus: data.consensus ?? null },
+        { role: 'assistant', content: data.answer, locale, sources: data.sources ?? null,
+          consensus: data.consensus ?? null, calculation: data.calculation },
       ])
       setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
     } catch (err) {
-      setChatError((err as Error).message)
+      if (!controller.signal.aborted) setChatError((err as Error).message)
     } finally {
-      setAsking(false)
+      if (chatRequest.current === controller) {
+        chatRequest.current = null
+        setAsking(false)
+      }
     }
   }
 
-  async function loadForecastColumns() {
+  async function loadForecastColumns(signal: AbortSignal) {
     if (!result) return
     setForecastColumnsError(null)
     try {
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/forecast/columns`, {
         method: 'POST',
+        signal,
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataset_id: result.dataset_id }),
+        body: JSON.stringify({ dataset_id: result.dataset_id, date_mapping: result.date_mapping }),
       })
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}))
         throw new Error(errBody.detail || `Could not load columns (${response.status})`)
       }
       const data = await response.json()
+      if (signal.aborted) return
       setForecastColumns(data)
       if (data.numeric_columns?.length > 0) {
         setSelectedTarget(data.numeric_columns[0])
       }
     } catch (err) {
-      setForecastColumnsError((err as Error).message)
+      if (!signal.aborted) setForecastColumnsError((err as Error).message)
     }
   }
 
   useEffect(() => {
-    if (activeTab === 'forecast' && result && !forecastColumns) {
-      loadForecastColumns()
-    }
+    if (activeTab !== 'forecast' || !result || forecastColumns) return
+    const controller = new AbortController()
+    void loadForecastColumns(controller.signal)
+    return () => controller.abort()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, result])
 
   async function handleRunForecast() {
-    if (!result || !selectedTarget) return
+    if (!result || !selectedTarget || forecastRequest.current) return
+    const controller = new AbortController()
+    forecastRequest.current = controller
     setForecasting(true)
     setForecastError(null)
     setForecastResult(null)
@@ -1341,18 +1404,26 @@ export default function UploadDataset({
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/forecast`, {
         method: 'POST',
+        signal: controller.signal,
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataset_id: result.dataset_id, target_column: selectedTarget, periods: 5 }),
+        body: JSON.stringify({
+          dataset_id: result.dataset_id, target_column: selectedTarget, periods: 5,
+          date_mapping: result.date_mapping,
+        }),
       })
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}))
         throw new Error(errBody.detail || `Forecast failed (${response.status})`)
       }
-      setForecastResult(await response.json())
+      const data = await response.json()
+      if (!controller.signal.aborted) setForecastResult(data)
     } catch (err) {
-      setForecastError((err as Error).message)
+      if (!controller.signal.aborted) setForecastError((err as Error).message)
     } finally {
-      setForecasting(false)
+      if (forecastRequest.current === controller) {
+        forecastRequest.current = null
+        setForecasting(false)
+      }
     }
   }
 
@@ -1519,34 +1590,45 @@ export default function UploadDataset({
   }
 
   async function handleRunRootCause() {
-    if (!result || !rootCauseMetricColumn || !rootCauseDateColumn) return
+    if (!result || !rootCauseMetricColumn || !rootCauseDateColumn || rootCauseRequest.current) return
+    const controller = new AbortController()
+    rootCauseRequest.current = controller
     setRootCauseRunning(true)
     setRootCauseError(null)
     setRootCauseResult(null)
+    const segments = rootCauseSegmentColumns.filter((column) =>
+      column !== rootCauseDateColumn && column !== rootCauseMetricColumn,
+    )
 
     try {
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/root-cause/analyze`, {
         method: 'POST',
+        signal: controller.signal,
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           dataset_id: result.dataset_id,
           metric_column: rootCauseMetricColumn,
           date_column: rootCauseDateColumn,
+          date_format: result.date_mapping?.column === rootCauseDateColumn ? result.date_mapping.format : undefined,
           aggregation: rootCauseAggregation,
           direction: rootCauseDirection,
-          segment_columns: rootCauseSegmentColumns.length > 0 ? rootCauseSegmentColumns : null,
+          segment_columns: segments.length ? segments : null,
         }),
       })
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}))
         throw new Error(errBody.detail || `Root cause analysis failed (${response.status})`)
       }
-      setRootCauseResult(await response.json())
+      const data = await response.json()
+      if (!controller.signal.aborted) setRootCauseResult(data)
     } catch (err) {
-      setRootCauseError((err as Error).message)
+      if (!controller.signal.aborted) setRootCauseError((err as Error).message)
     } finally {
-      setRootCauseRunning(false)
+      if (rootCauseRequest.current === controller) {
+        rootCauseRequest.current = null
+        setRootCauseRunning(false)
+      }
     }
   }
 
@@ -1847,7 +1929,6 @@ export default function UploadDataset({
 
   async function handleOpenDataset(id: string) {
     setOpeningId(id)
-    setError(null)
     try {
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/datasets/${id}`, { headers })
@@ -1856,10 +1937,7 @@ export default function UploadDataset({
         throw new Error(errBody.detail || `Could not open dataset (${response.status})`)
       }
       const data = await response.json()
-      setResult(data)
-      onDatasetAvailabilityChange(true)
-      resetDownstreamState()
-      onTabChange('profile')
+      loadImportedSource(data)
     } catch (err) {
       setHistoryError((err as Error).message)
     } finally {
@@ -1880,7 +1958,6 @@ export default function UploadDataset({
       setHistory((prev) => prev.filter((h) => h.id !== id))
       if (result?.dataset_id === id) {
         setResult(null)
-        onDatasetAvailabilityChange(false)
         resetDownstreamState()
       }
     } catch (err) {
@@ -1966,131 +2043,67 @@ export default function UploadDataset({
     }
   }
 
-  const tabs: { id: WorkspaceTab; label: string; group: 'Data' | 'AI tools' | 'Operations'; disabled?: boolean }[] = [
-    { id: 'upload', label: 'Upload data', group: 'Data' },
-    { id: 'profile', label: 'Data profile', group: 'Data', disabled: !result },
-    { id: 'clean', label: 'Clean data', group: 'Data', disabled: !result || result?.kind === 'document' },
-    { id: 'eda', label: 'EDA & charts', group: 'Data', disabled: !result || result?.kind === 'document' },
-    { id: 'visualize', label: 'Visualize', group: 'Data', disabled: !result || result?.kind === 'document' },
-    { id: 'analysis', label: 'AI analysis', group: 'AI tools', disabled: !result || result?.kind === 'document' },
-    { id: 'agent', label: 'Multi-Agent', group: 'AI tools', disabled: !result },
-    { id: 'chat', label: 'Ask your data', group: 'AI tools', disabled: !result },
-    { id: 'forecast', label: 'Forecast', group: 'AI tools', disabled: !result || result?.kind === 'document' },
-    { id: 'automl', label: 'AutoML', group: 'AI tools', disabled: !result || result?.kind === 'document' },
-    { id: 'root-cause', label: 'Root cause', group: 'AI tools', disabled: !result || result?.kind === 'document' },
-    { id: 'recommendations', label: 'Recommendations', group: 'AI tools', disabled: !result || result?.kind === 'document' },
-    { id: 'meeting', label: 'Meeting intelligence', group: 'AI tools' },
-    { id: 'email', label: 'Email generator', group: 'AI tools' },
-    { id: 'monitoring', label: 'Live monitoring', group: 'Operations' },
-    { id: 'history', label: 'Dataset history', group: 'Operations' },
-    { id: 'usage', label: 'Usage', group: 'Operations' },
-    { id: 'audit-logs', label: 'Audit logs', group: 'Operations' },
+  const needsDataset = result ? undefined : 'datasetUnavailable'
+  const needsTabular = result?.kind === 'document' ? 'datasetUnavailable' : needsDataset
+  const needsEditing = canEdit ? undefined : 'readOnly'
+  const tabs: WorkspaceTool[] = [
+    { id: 'upload', group: 'primary' },
+    { id: 'history', group: 'primary' },
+    { id: 'profile', group: 'primary', disabled: needsDataset },
+    { id: 'chat', group: 'primary', disabled: needsDataset },
+    { id: 'clean', group: 'dataTools', disabled: needsEditing ?? needsTabular },
+    { id: 'eda', group: 'dataTools', disabled: needsTabular },
+    { id: 'visualize', group: 'dataTools', disabled: needsTabular },
+    { id: 'metrics', group: 'dataTools', disabled: needsTabular },
+    { id: 'analysis', group: 'analysisTools', disabled: needsEditing ?? needsTabular },
+    { id: 'root-cause', group: 'analysisTools', disabled: needsTabular },
+    { id: 'forecast', group: 'analysisTools', disabled: needsTabular },
+    { id: 'automl', group: 'analysisTools', disabled: needsEditing ?? needsTabular },
+    { id: 'recommendations', group: 'analysisTools', disabled: needsTabular },
+    { id: 'agent', group: 'analysisTools', disabled: needsEditing ?? needsDataset },
+    { id: 'presentations', group: 'createTools', disabled: needsEditing },
+    { id: 'meeting', group: 'createTools' },
+    { id: 'email', group: 'createTools' },
+    { id: 'monitoring', group: 'operationsTools' },
+    { id: 'usage', group: 'operationsTools' },
+    { id: 'audit-logs', group: 'operationsTools' },
+    ...(role === 'admin' ? [{ id: 'team', group: 'operationsTools' } as const] : []),
   ]
+  const activeToolUnavailable = tabs.find((tool) => tool.id === activeTab)?.disabled === 'datasetUnavailable'
 
   return (
-    <section className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0d131d] shadow-xl shadow-black/20">
-      <div className="flex flex-col gap-3 border-b border-white/[0.07] bg-white/[0.015] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-white">Workspace tools</h2>
-            <span className="rounded-full border border-slate-700/80 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-slate-400">
-              {tabs.length} tools
-            </span>
+    <section className="nexus-layout">
+      <WorkspaceNavigation items={tabs} active={activeTab} locale={locale} onSelect={onTabChange} />
+      <div className="nexus-content">
+        <header className="nexus-content-heading">
+          <h1 id="workspace-title" tabIndex={-1}>{t[activeTab]}</h1>
+          <div className="nexus-dataset" title={result?.filename}>
+            <span>{result ? t.activeDataset : t.noDataset}</span>
+            {result && <strong>{result.filename}</strong>}
           </div>
-          <p className="mt-1 text-xs text-slate-500">Choose a tool to work with your data or workspace.</p>
-        </div>
-        {result && (
-          <div className="flex min-w-0 items-center gap-2 rounded-lg border border-emerald-500/15 bg-emerald-500/[0.04] px-3 py-2">
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
-            <p className="truncate text-xs font-medium text-slate-200">{result.filename}</p>
-            {result.kind !== 'document' && (
-              <span className="shrink-0 text-[11px] text-slate-500">
-                {result.row_count?.toLocaleString()} rows
-              </span>
-            )}
-          </div>
+        </header>
+
+        {activeToolUnavailable && <div className="nexus-tool">
+          <p className="nexus-page-note">{t.datasetUnavailable}</p>
+          <button type="button" className="nexus-primary justify-self-start" onClick={() => onTabChange(canEdit ? 'upload' : 'history')}>
+            {canEdit ? t.upload : t.history}
+          </button>
+        </div>}
+
+        {activeTab === 'upload' && <div className="nexus-tool">
+          <p className="nexus-page-note">{canEdit ? t.help : t.readOnly}</p>
+          {canEdit ? <ImportSource locale={locale} onImport={loadImportedSource} /> :
+            <button className="nexus-primary justify-self-start" onClick={() => onTabChange('history')}>{t.history}</button>}
+        </div>}
+
+        {activeTab === 'team' && role === 'admin' && <TeamAccess locale={locale} />}
+        {canEdit && activeTab === 'presentations' && <Presentations locale={locale} />}
+        {result && result.kind !== 'document' && activeTab === 'metrics' && (
+          <CustomMetrics key={result.dataset_id} datasetId={result.dataset_id} columns={result.columns ?? []}
+            saved={result.custom_metrics ?? []} locale={locale} canEdit={canEdit}
+            onSaved={(metrics) => setResult((current) => current?.dataset_id === result.dataset_id
+              ? { ...current, custom_metrics: metrics } : current)} />
         )}
-      </div>
-
-      <div className="grid lg:grid-cols-[256px_minmax(0,1fr)]">
-        <nav
-          aria-label="Workspace tools"
-          className="grid content-start gap-4 border-b border-white/[0.07] p-3 sm:grid-cols-2 sm:p-4 lg:block lg:max-h-[calc(100vh-110px)] lg:space-y-5 lg:overflow-y-auto lg:border-b-0 lg:border-r lg:border-white/[0.07]"
-        >
-          {(['Data', 'AI tools', 'Operations'] as const).map((group) => (
-            <section key={group} className="min-w-0">
-              <h3 className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
-                {group}
-              </h3>
-              <div className="grid grid-cols-2 gap-1 sm:grid-cols-1">
-                {tabs.filter((tab) => tab.group === group).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-pressed={activeTab === tab.id}
-                    disabled={tab.disabled}
-                    title={tab.disabled ? 'Upload a compatible dataset to enable this tool' : undefined}
-                    onClick={() => onTabChange(tab.id)}
-                    className={`flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-2.5 text-left text-[13px] font-medium transition ${
-                      activeTab === tab.id
-                        ? 'bg-cyan-400/[0.1] text-cyan-200 ring-1 ring-inset ring-cyan-400/20'
-                        : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-200 disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeTab === tab.id ? 'bg-cyan-300' : 'bg-slate-700'}`} />
-                    <span className="truncate">{tab.label}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ))}
-          {!result && (
-            <div className="hidden rounded-xl border border-dashed border-slate-700/80 bg-white/[0.015] p-3 lg:block">
-              <p className="text-xs font-medium text-slate-300">Start with your data</p>
-              <p className="mt-1 text-[11px] leading-5 text-slate-500">
-                Upload a dataset to unlock profiling, analysis, and modeling tools.
-              </p>
-            </div>
-          )}
-        </nav>
-
-        <div className="min-w-0 px-4 pb-5 sm:px-6 lg:py-5">
-
-      {/* ---------- Upload tab ---------- */}
-      {activeTab === 'upload' && (
-        <div className="space-y-4 py-6">
-          <div>
-            <h3 className="text-lg font-medium text-white">Upload a dataset</h3>
-            <p className="mt-1 text-sm text-slate-400">Choose a CSV, Excel (.xlsx), PDF, or Word (.docx) file.</p>
-          </div>
-          <label className="group flex cursor-pointer flex-col items-center rounded-2xl border border-dashed border-slate-700/80 bg-white/[0.015] px-5 py-10 text-center transition hover:border-cyan-400/50 hover:bg-cyan-400/[0.025]">
-            <span className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-400/15 bg-cyan-400/[0.07] text-cyan-300 transition group-hover:scale-105">
-              <svg viewBox="0 0 24 24" fill="none" className="h-6 w-6" aria-hidden="true">
-                <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M5 14.5v4A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </span>
-            <span className="text-sm font-semibold text-slate-200">Choose a dataset to get started</span>
-            <span className="mt-1.5 text-xs text-slate-500">CSV, Excel, PDF, and Word files are supported.</span>
-            <span className="mt-5 rounded-lg border border-slate-700/80 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-200 transition group-hover:border-cyan-400/30 group-hover:text-white">
-              Browse files
-            </span>
-            <input
-              type="file"
-              accept=".csv,.xlsx,.xls,.pdf,.docx"
-              onChange={handleFileChange}
-              disabled={uploading}
-              className="sr-only"
-            />
-          </label>
-          {uploading && (
-            <p role="status" className="flex items-center gap-2 text-sm text-slate-400">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
-              Uploading and profiling your dataset...
-            </p>
-          )}
-          {error && <ErrorBanner message={error} />}
-        </div>
-      )}
 
       {result && result.kind !== 'document' && activeTab === 'recommendations' && (
         <RecommendationEngine datasetId={result.dataset_id} columns={result.columns ?? []} />
@@ -2100,7 +2113,7 @@ export default function UploadDataset({
 
       {activeTab === 'email' && <EmailGenerator />}
 
-      {activeTab === 'monitoring' && <LiveMonitoring />}
+      {activeTab === 'monitoring' && <LiveMonitoring canEdit={canEdit} />}
 
       {activeTab === 'audit-logs' && <AuditLogs />}
 
@@ -2111,6 +2124,7 @@ export default function UploadDataset({
             <Stat label="Type" value={(result.document_type || 'document').toUpperCase()} isText />
             {result.page_count != null && <Stat label="Pages" value={result.page_count} />}
             {result.paragraph_count != null && <Stat label="Paragraphs" value={result.paragraph_count} />}
+            {result.width && result.height && <Stat label="Dimensions" value={`${result.width} × ${result.height}`} isText />}
             <Stat label="Words" value={result.word_count ?? 0} />
             <Stat
               label="Chunks indexed"
@@ -2128,11 +2142,11 @@ export default function UploadDataset({
             </p>
           </div>
 
-          <div className="rounded-lg border border-amber-800 bg-amber-950/20 px-3 py-2 text-sm text-amber-300">
-            This is a document dataset. AI analysis, Multi-Agent, Chat, Forecast, Clean Data, EDA, and
-            Visualize are built for spreadsheet data (CSV/Excel) and aren't available for documents yet -
-            that's coming with the RAG-based document Q&amp;A feature.
-          </div>
+          {result.document_type === 'image' && !result.vision_used && (
+            <p className="nexus-muted">This profile shows image dimensions. Enable image vision on the backend to extract visible text and describe image contents.</p>
+          )}
+          <DatasetReadiness key={result.dataset_id} dataset={result} locale={locale} canEdit={canEdit}
+            onOpen={onTabChange} onCompare={openComparison} onDateMapping={updateDateMapping} />
         </div>
       )}
 
@@ -2142,6 +2156,9 @@ export default function UploadDataset({
             <Stat label="Rows" value={result.row_count ?? 0} />
             <Stat label="Columns" value={result.column_count ?? 0} />
           </div>
+
+          <DatasetReadiness key={result.dataset_id} dataset={result} locale={locale} canEdit={canEdit}
+            onOpen={onTabChange} onCompare={openComparison} onDateMapping={updateDateMapping} />
 
           <div className="rounded-xl border border-slate-800 overflow-x-auto">
             <table className="w-full text-sm">
@@ -2158,11 +2175,11 @@ export default function UploadDataset({
                 {(result.columns ?? []).map((col) => (
                   <tr key={col.name} className="border-t border-slate-800">
                     <td className="p-2 font-medium">{col.name}</td>
-                    <td className="p-2 text-slate-400">{col.dtype}</td>
+                    <td className="p-2 text-slate-400">{result.date_mapping?.column === col.name ? 'Date (configured)' : col.dtype}</td>
                     <td className="p-2 text-slate-400">{col.missing_pct}%</td>
                     <td className="p-2 text-slate-400">{col.unique_count}</td>
                     <td className="p-2 text-slate-400">
-                      {col.stats ? `${col.stats.mean} / ${col.stats.min} / ${col.stats.max}` : '-'}
+                      {col.stats ? [col.stats.mean, col.stats.min, col.stats.max].map((value) => value ?? '—').join(' / ') : '-'}
                     </td>
                   </tr>
                 ))}
@@ -2201,14 +2218,9 @@ export default function UploadDataset({
       )}
 
       {/* ---------- AI analysis tab ---------- */}
-      {result && result.kind !== 'document' && activeTab === 'analysis' && (
+      {canEdit && result && result.kind !== 'document' && activeTab === 'analysis' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-            <h3 className="font-medium text-white">Collaborative AI analysis</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              Route this dataset to the relevant specialists, then combine their evidence-grounded findings.
-            </p>
-          </div>
+          <p className="nexus-page-note">Identify the dataset’s domain, then send it to the relevant specialists for analysis.</p>
 
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
             <button
@@ -2501,6 +2513,13 @@ export default function UploadDataset({
                               className="rounded-lg border border-cyan-700 px-4 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-950/40 disabled:cursor-not-allowed disabled:opacity-60"
                             >
                               {reportDownloading === 'docx' ? 'Downloading…' : 'Download Word'}
+                            </button>
+                            <button
+                              onClick={() => handleDownloadReport('pptx')}
+                              disabled={reportDownloading !== null}
+                              className="nexus-primary"
+                            >
+                              {reportDownloading === 'pptx' ? t.load : t.powerPoint}
                             </button>
                           </div>
                         )}
@@ -2834,7 +2853,7 @@ export default function UploadDataset({
       )}
 
       {/* ---------- Multi-Agent tab (live orchestration) ---------- */}
-      {result && activeTab === 'agent' && (
+      {canEdit && result && activeTab === 'agent' && (
         <div className="space-y-4 py-6">
           <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
             <div className="flex items-start justify-between gap-3">
@@ -2999,15 +3018,21 @@ export default function UploadDataset({
       {/* ---------- Chat tab ---------- */}
       {result && activeTab === 'chat' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4 flex items-start justify-between gap-3">
-            <div>
-              <h3 className="font-medium text-white">Ask your data</h3>
-              <p className="mt-1 text-sm text-slate-400">
-                {result.kind === 'document'
-                  ? 'Ask questions in plain English. Answers are grounded only in retrieved excerpts from this document - never outside knowledge.'
-                  : 'Ask questions in plain English. Answers use the exact, full-dataset statistics - never guesses from a sample.'}
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {result.kind !== 'document' && <label className="flex items-center gap-2 text-sm text-slate-300">
+              <input type="checkbox" checked={verifyCalculation} disabled={asking}
+                onChange={(event) => setVerifyCalculation(event.target.checked)} />
+              Show calculation
+            </label>}
+            {'speechSynthesis' in window && (
+              <label className="flex items-center gap-2 text-sm text-slate-300">
+                <input type="checkbox" checked={autoSpeak} onChange={(event) => {
+                  setAutoSpeak(event.target.checked)
+                  if (!event.target.checked) window.speechSynthesis.cancel()
+                }} />
+                {t.autoSpeak}
+              </label>
+            )}
             {messages.length > 0 && (
               <button
                 onClick={handleExportChatTranscript}
@@ -3021,11 +3046,7 @@ export default function UploadDataset({
           <div className="rounded-xl border border-slate-800 bg-slate-900 flex flex-col h-[420px]">
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {messages.length === 0 && (
-                <p className="text-sm text-slate-500">
-                  {result.kind === 'document'
-                    ? 'Try asking something like "What does this document say about [a topic]?"'
-                    : 'Try asking something like "What\'s the average value in [a numeric column]?" or "Which category appears most often?"'}
-                </p>
+                <p className="text-sm text-slate-400">{t.question}</p>
               )}
               {messages.map((msg, i) => (
                 <div
@@ -3035,6 +3056,11 @@ export default function UploadDataset({
                   }`}
                 >
                   {msg.content}
+                  {msg.calculation && <CalculationEvidence data={msg.calculation} datasetId={result.dataset_id} locale={locale} />}
+                  {msg.role === 'assistant' && 'speechSynthesis' in window && (
+                    <button className="ml-2 text-xs font-medium text-cyan-300" type="button"
+                      onClick={() => speak(msg.content, locales[msg.locale ?? locale].speech)}>{t.read}</button>
+                  )}
                   {msg.role === 'assistant' && msg.sources && msg.sources.length > 0 && (
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-slate-700 pt-2">
                       <span className="text-xs font-medium text-slate-400">Sources:</span>
@@ -3092,26 +3118,38 @@ export default function UploadDataset({
                 </div>
               ))}
               {asking && (
-                <div className="max-w-[85%] rounded-xl px-3 py-2 text-sm bg-slate-800 text-slate-400">Thinking...</div>
+                <div role="status" className="max-w-[85%] rounded-xl px-3 py-2 text-sm bg-slate-800 text-slate-400">{t.thinking}</div>
               )}
               <div ref={chatEndRef} />
             </div>
 
-            <form onSubmit={handleAskQuestion} className="border-t border-slate-800 p-3 flex gap-2">
+            <form onSubmit={handleAskQuestion} className="border-t border-slate-800 p-3 flex flex-wrap gap-2">
               <input
                 type="text"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
-                placeholder="Ask a question about this dataset..."
+                aria-label={t.question}
+                placeholder={t.question}
+                maxLength={1000}
                 disabled={asking}
-                className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-blue-500 disabled:opacity-50"
+                className="min-w-[9rem] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-500 disabled:opacity-50"
               />
+              {voice.supported && (
+                <button className="nexus-utility" type="button" disabled={asking} aria-pressed={voice.listening}
+                  onClick={() => {
+                    setChatError(null)
+                    voice.toggle(
+                      (transcript) => setQuestion((current) => [current.trim(), transcript.trim()].filter(Boolean).join(' ').slice(0, 1000)),
+                      () => setChatError(t.voiceError),
+                    )
+                  }}>{voice.listening ? t.stop : t.mic}</button>
+              )}
               <button
                 type="submit"
-                disabled={asking || !question.trim()}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                disabled={asking || voice.listening || !question.trim()}
+                className="nexus-primary"
               >
-                Ask
+                {t.ask}
               </button>
             </form>
           </div>
@@ -3123,12 +3161,7 @@ export default function UploadDataset({
       {/* ---------- Forecast tab ---------- */}
       {result && result.kind !== 'document' && activeTab === 'forecast' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-            <h3 className="font-medium text-white">Forecast a numeric column</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              Trains a real scikit-learn linear regression model on the full dataset - not an AI guess.
-            </p>
-          </div>
+          <p className="nexus-page-note">Estimate future values for a numeric column using a linear trend fitted to your data.</p>
 
           {forecastColumnsError && <ErrorBanner message={forecastColumnsError} />}
 
@@ -3205,18 +3238,11 @@ export default function UploadDataset({
       )}
 
       {/* ---------- AutoML tab (Phase 5) ---------- */}
-      {result && result.kind !== 'document' && activeTab === 'automl' && (
+      {canEdit && result && result.kind !== 'document' && activeTab === 'automl' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-            <h3 className="font-medium text-white">AutoML - train and compare real models</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              Compares Logistic/Linear Regression, Decision Tree, Random Forest, SVM, KNN, XGBoost,
-              LightGBM, and CatBoost when installed. Models are cross-validated and ranked by held-out
-              performance.
-            </p>
-          </div>
+          <p className="nexus-page-note">Train and compare models, find groups in your data, or check for anomalies.</p>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={() => setAutomlMode('train')}
               className={`rounded-lg px-3 py-1.5 text-sm font-medium ${
@@ -3999,116 +4025,97 @@ export default function UploadDataset({
       {/* ---------- Root Cause Analysis tab ---------- */}
       {result && result.kind !== 'document' && activeTab === 'root-cause' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-            <h3 className="font-medium text-white">Root Cause Analysis</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              Splits your data's date range into two equal periods and finds which segments actually
-              drove a metric's change - not just that it changed, but what's behind it.
-            </p>
+          <div aria-label="Comparison mode" role="group" className="flex flex-wrap gap-2">
+            <button type="button" className={selectedRootCauseMode === 'groups' ? 'nexus-primary' : 'nexus-utility'}
+              aria-pressed={selectedRootCauseMode === 'groups'} onClick={() => setRootCauseMode('groups')}>
+              Compare runs or versions
+            </button>
+            <button type="button" className={selectedRootCauseMode === 'dates' ? 'nexus-primary' : 'nexus-utility'}
+              aria-pressed={selectedRootCauseMode === 'dates'} onClick={() => openComparison('dates')}>
+              Compare date periods
+            </button>
           </div>
-
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <label className="text-sm text-slate-400">Metric:</label>
-              <select
-                value={rootCauseMetricColumn}
-                onChange={(e) => setRootCauseMetricColumn(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-blue-500"
-              >
-                <option value="">Select a numeric column...</option>
-                {(result.columns ?? [])
-                  .filter((col) => col.dtype.toLowerCase() === 'numeric')
-                  .map((col) => (
-                    <option key={col.name} value={col.name}>
-                      {col.name}
-                    </option>
-                  ))}
-              </select>
-
-              <label className="text-sm text-slate-400">Date column:</label>
-              <select
-                value={rootCauseDateColumn}
-                onChange={(e) => setRootCauseDateColumn(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-blue-500"
-              >
-                <option value="">Select a date column...</option>
-                {(result.columns ?? []).map((col) => (
-                  <option key={col.name} value={col.name}>
-                    {col.name} ({col.dtype})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {!(result.columns ?? []).some((c) => c.dtype.toLowerCase().includes('datetime')) && (
-              <p className="text-xs text-amber-400">
-                No column in this dataset was detected as a date/time field. Root Cause Analysis
-                compares a "before" and "after" time period, so it needs one - if your dataset genuinely
-                has no dates (like this one), this feature won't produce a useful result here. If your
-                dates are actually stored as plain text (e.g. "2026-01-15"), you can still pick that
-                column above and it may work.
-              </p>
-            )}
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
-              <label className="text-sm text-slate-400">Aggregation:</label>
-              <select
-                value={rootCauseAggregation}
-                onChange={(e) => setRootCauseAggregation(e.target.value as 'sum' | 'mean')}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-blue-500"
-              >
-                <option value="sum">Sum</option>
-                <option value="mean">Average</option>
-              </select>
-
-              <label className="text-sm text-slate-400">Looking for:</label>
-              <select
-                value={rootCauseDirection}
-                onChange={(e) => setRootCauseDirection(e.target.value as 'decrease' | 'increase')}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-blue-500"
-              >
-                <option value="decrease">What drove a decrease</option>
-                <option value="increase">What drove an increase</option>
-              </select>
-
-              <button
-                onClick={handleRunRootCause}
-                disabled={rootCauseRunning || !rootCauseMetricColumn || !rootCauseDateColumn}
-                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
-              >
-                {rootCauseRunning ? 'Analyzing...' : 'Find root cause'}
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <label className="text-xs text-slate-500">
-                Segment columns to check (leave all unchecked to auto-detect):
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {(result.columns ?? [])
-                  .filter((col) => col.name !== rootCauseMetricColumn && col.name !== rootCauseDateColumn)
-                  .map((col) => {
-                    const checked = rootCauseSegmentColumns.includes(col.name)
-                    return (
-                      <button
-                        key={col.name}
-                        type="button"
-                        onClick={() =>
-                          setRootCauseSegmentColumns((prev) =>
-                            checked ? prev.filter((c) => c !== col.name) : [...prev, col.name]
-                          )
-                        }
-                        className={`rounded-full px-3 py-1 text-xs font-medium ${
-                          checked ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-                        }`}
-                      >
-                        {col.name}
-                      </button>
-                    )
-                  })}
-              </div>
-            </div>
-          </div>
+          {selectedRootCauseMode === 'groups' ?
+            <GroupComparison key={result.dataset_id} datasetId={result.dataset_id} columns={result.columns ?? []}
+              savedMetrics={result.custom_metrics ?? []} locale={locale} /> :
+            <div className="space-y-4">
+              <p className="nexus-page-note">Split the date range in half to see which segments contributed to a metric change.</p>
+              <form className="nexus-tool__form grid gap-4" onSubmit={(event) => {
+                event.preventDefault()
+                void handleRunRootCause()
+              }}>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                    Metric
+                    <select className="w-full min-w-0" required value={rootCauseMetricColumn}
+                      onChange={(event) => setRootCauseMetricColumn(event.target.value)}>
+                      <option value="">Choose a numeric column</option>
+                      {(result.columns ?? []).filter((col) => col.dtype === 'numeric').map((col) => (
+                        <option key={col.name} value={col.name}>{col.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                    Date column
+                    <select className="w-full min-w-0" required value={rootCauseDateColumn}
+                      onChange={(event) => setRootCauseDateColumn(event.target.value)}>
+                      <option value="">Choose a date column</option>
+                      {(result.columns ?? []).map((col) => (
+                        <option key={col.name} value={col.name}>
+                          {col.name} ({result.date_mapping?.column === col.name ? 'configured date' : col.dtype})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                {!suggestedDateColumn && (
+                  <p className="text-sm text-amber-300">
+                    No date column detected. If your dates are stored as text, set the format in Data Profile.
+                  </p>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                    Aggregation
+                    <select className="w-full min-w-0" value={rootCauseAggregation}
+                      onChange={(event) => setRootCauseAggregation(event.target.value as 'sum' | 'mean')}>
+                      <option value="sum">Sum</option>
+                      <option value="mean">Average</option>
+                    </select>
+                  </label>
+                  <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                    Look for
+                    <select className="w-full min-w-0" value={rootCauseDirection}
+                      onChange={(event) => setRootCauseDirection(event.target.value as 'decrease' | 'increase')}>
+                      <option value="decrease">Drivers of a decrease</option>
+                      <option value="increase">Drivers of an increase</option>
+                    </select>
+                  </label>
+                </div>
+                <details className="nexus-surface px-3 py-2">
+                  <summary className="cursor-pointer text-sm font-medium">Segment columns (optional)</summary>
+                  <p className="nexus-muted my-2">Leave the selection empty to detect segments automatically.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {(result.columns ?? []).filter((col) =>
+                      col.name !== rootCauseMetricColumn && col.name !== rootCauseDateColumn,
+                    ).map((col) => {
+                      const checked = rootCauseSegmentColumns.includes(col.name)
+                      return (
+                        <button key={col.name} type="button" aria-pressed={checked}
+                          className={checked ? 'nexus-primary' : 'nexus-utility'}
+                          onClick={() => setRootCauseSegmentColumns((prev) =>
+                            checked ? prev.filter((name) => name !== col.name) : [...prev, col.name],
+                          )}>
+                          {col.name}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </details>
+                <button type="submit" className="nexus-primary justify-self-start"
+                  disabled={rootCauseRunning || !rootCauseMetricColumn || !rootCauseDateColumn}>
+                  {rootCauseRunning ? 'Analyzing…' : 'Find root cause'}
+                </button>
+              </form>
 
           {rootCauseError && <ErrorBanner message={rootCauseError} />}
 
@@ -4182,21 +4189,24 @@ export default function UploadDataset({
               </div>
             </div>
           )}
+            </div>
+          }
         </div>
       )}
 
       {/* ---------- Clean Data tab ---------- */}
-      {result && result.kind !== 'document' && activeTab === 'clean' && (
+      {canEdit && result && result.kind !== 'document' && activeTab === 'clean' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-            <h3 className="font-medium text-white">Data quality &amp; cleaning</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              The original upload is never overwritten - cleaning saves a separate cleaned copy.
-            </p>
-          </div>
-
           {qualityLoading && <p className="text-sm text-slate-400">Checking data quality...</p>}
           {qualityError && <ErrorBanner message={qualityError} />}
+
+          <QualityReview key={result.dataset_id} datasetId={result.dataset_id} columns={result.columns ?? []}
+            onSaved={(cleaned) => {
+              setCleanResult(cleaned)
+              setCleanError(null)
+              setCleanDownloadError(null)
+              void loadCleaningVersions()
+            }} />
 
           {qualityReport && (
             <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
@@ -4221,9 +4231,9 @@ export default function UploadDataset({
             </div>
           )}
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
-            <p className="text-sm font-medium text-slate-300">Choose cleaning steps</p>
-
+          <details className="nexus-surface p-4">
+            <summary className="cursor-pointer font-medium">Quick clean</summary>
+            <div className="mt-3 space-y-3">
             <label className="flex items-center gap-2 text-sm text-slate-300">
               <input type="checkbox" checked={fillMissing} onChange={(e) => setFillMissing(e.target.checked)} />
               Fill missing values
@@ -4261,7 +4271,8 @@ export default function UploadDataset({
             >
               {cleaning ? 'Cleaning...' : 'Apply Cleaning'}
             </button>
-          </div>
+            </div>
+          </details>
 
           {cleanError && <ErrorBanner message={cleanError} />}
 
@@ -4376,12 +4387,7 @@ export default function UploadDataset({
       {/* ---------- EDA & Charts tab ---------- */}
       {result && result.kind !== 'document' && activeTab === 'eda' && (
         <div className="space-y-4 py-6">
-          <div className="rounded-xl border border-slate-800 bg-slate-950/30 p-4">
-            <h3 className="font-medium text-white">Correlation &amp; distributions</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              Computed directly from the full dataset with pandas - no AI involved.
-            </p>
-          </div>
+          <p className="nexus-page-note">Explore correlations and distributions computed from the full dataset.</p>
 
           {correlationLoading && <p className="text-sm text-slate-400">Computing correlation matrix...</p>}
           {correlationError && <ErrorBanner message={correlationError} />}
@@ -4494,13 +4500,6 @@ export default function UploadDataset({
       {/* ---------- Visualize tab ---------- */}
       {result && result.kind !== 'document' && activeTab === 'visualize' && (
         <div className="space-y-6 py-6">
-          <div>
-            <h3 className="text-lg font-medium text-white">Visualization Agent</h3>
-            <p className="mt-1 text-sm text-slate-400">
-              Build a chart manually, describe one in plain language, or auto-generate a dashboard.
-            </p>
-          </div>
-
           {/* Manual chart builder */}
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-4">
             <h4 className="text-sm font-medium text-slate-200">Build a chart</h4>
@@ -4678,12 +4677,11 @@ export default function UploadDataset({
       {/* ---------- History tab ---------- */}
       {activeTab === 'history' && (
         <div className="space-y-4 py-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-medium text-white">Your datasets</h3>
+          <div className="flex justify-end">
             <button
               onClick={loadHistory}
               disabled={historyLoading}
-              className="text-xs text-slate-400 hover:text-slate-200 disabled:opacity-50"
+              className="nexus-utility"
             >
               {historyLoading ? 'Refreshing...' : 'Refresh'}
             </button>
@@ -4692,12 +4690,13 @@ export default function UploadDataset({
           {historyError && <ErrorBanner message={historyError} />}
 
           {historyLoading && history.length === 0 && (
-            <p className="text-sm text-slate-400">Loading your datasets...</p>
+            <p role="status" className="text-sm text-slate-400">Loading your datasets…</p>
           )}
 
           {!historyLoading && history.length === 0 && !historyError && (
             <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center">
-              <p className="text-sm text-slate-400">No datasets yet. Upload a CSV to see it here.</p>
+              <p className="text-sm text-slate-400">No datasets in your workspace yet.</p>
+              {canEdit && <button type="button" className="nexus-primary mt-4" onClick={() => onTabChange('upload')}>{t.upload}</button>}
             </div>
           )}
 
@@ -4720,13 +4719,13 @@ export default function UploadDataset({
                     >
                       {openingId === item.id ? 'Opening...' : 'Open'}
                     </button>
-                    <button
+                    {canEdit && <button
                       onClick={() => handleDeleteDataset(item.id)}
                       disabled={deletingId === item.id}
                       className="rounded-lg bg-red-600/80 px-3 py-1.5 text-xs font-medium hover:bg-red-600 disabled:opacity-50"
                     >
                       {deletingId === item.id ? 'Deleting...' : 'Delete'}
-                    </button>
+                    </button>}
                   </div>
                 </div>
               ))}
@@ -4738,20 +4737,12 @@ export default function UploadDataset({
       {/* ---------- Usage / cost savings dashboard ---------- */}
       {activeTab === 'usage' && (
         <div className="space-y-4 py-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-medium text-white">Usage &amp; savings</h3>
-              <p className="text-sm text-slate-400">
-                App-wide (not per-user), since this app started running. Domain Gate and Evidence Gate
-                block off-topic or unsupported questions before any LLM call happens; caching returns
-                repeated questions instantly; fast-tier consensus uses one model with fallback instead
-                of querying all three providers.
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="nexus-page-note">App-wide usage and estimated savings since the backend was started.</p>
             <button
               onClick={loadUsageStats}
               disabled={usageLoading}
-              className="text-xs text-slate-400 hover:text-slate-200 disabled:opacity-50"
+              className="nexus-utility"
             >
               {usageLoading ? 'Refreshing...' : 'Refresh'}
             </button>
@@ -4812,7 +4803,6 @@ export default function UploadDataset({
         </div>
       )}
 
-        </div>
       </div>
       <SourceDrawer source={activeSource} onClose={() => setActiveSource(null)} />
     </section>

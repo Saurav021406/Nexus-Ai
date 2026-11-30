@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from_email: str = ""
+    resend_api_key: str = ""
+    resend_from_email: str = ""
     nexus_admin_user_ids: str = ""
+    nexus_require_admin_mfa: bool = False
     nexus_default_role: Literal["analyst", "viewer"] = "analyst"
     nexus_database_sources: str = ""
     nexus_image_vision_model: str = ""
@@ -42,6 +45,14 @@ class Settings(BaseSettings):
                 self.smtp_from_email,
             )
         )
+
+    @property
+    def resend_configured(self) -> bool:
+        return bool(self.resend_api_key and self.resend_from_email)
+
+    @property
+    def alert_email_configured(self) -> bool:
+        return self.resend_configured or self.smtp_configured
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -14,7 +14,8 @@ from pydantic import BaseModel
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import r2_score, mean_absolute_error
 
-from app.deps import get_current_user
+from app.deps import get_current_user, limit_analysis
+from app.services.date_columns import DateFormat, parse_text_dates
 from app.services.datasets import get_dataset_dataframe
 
 router = APIRouter(prefix="/forecast", tags=["forecast"])
@@ -22,33 +23,48 @@ router = APIRouter(prefix="/forecast", tags=["forecast"])
 MAX_FUTURE_PERIODS = 12
 
 
-class ForecastRequest(BaseModel):
-    dataset_id: str
-    target_column: str
-    periods: int = 5
+class DateAxis(BaseModel):
+    column: str
+    format: DateFormat
 
 
 class ColumnsRequest(BaseModel):
     dataset_id: str
+    date_mapping: DateAxis | None = None
+
+
+class ForecastRequest(ColumnsRequest):
+    target_column: str
+    periods: int = 5
 
 
 def _find_date_column(df: pd.DataFrame) -> str | None:
     """Best-effort detection of a usable date/time column, if one exists."""
     for col in df.columns:
-        if df[col].dtype == "object":
+        if pd.api.types.is_datetime64_any_dtype(df[col]) and df[col].notna().any():
+            return col
+        if pd.api.types.is_string_dtype(df[col].dtype):
             try:
                 # format="mixed" tells pandas explicitly "yes, formats may
                 # vary row to row, parse flexibly" - same fallback behavior
                 # as before, but without the UserWarning spamming logs once
                 # per column tried (this runs across every object-dtype
                 # column, every time /forecast/columns is called).
-                parsed = pd.to_datetime(df[col], format="mixed", errors="coerce")
+                parsed = pd.to_datetime(df[col], format="mixed", errors="coerce", utc=True)
                 # Consider it a date column if most values parsed successfully
                 if parsed.notna().mean() > 0.9:
                     return col
             except Exception:
                 continue
     return None
+
+
+def _resolve_date_column(df: pd.DataFrame, date_mapping: DateAxis | None) -> str | None:
+    if date_mapping is None:
+        return _find_date_column(df)
+    if date_mapping.column not in df.columns:
+        raise HTTPException(400, "The configured date column is missing from this dataset.")
+    return date_mapping.column
 
 
 @router.post("/columns")
@@ -63,11 +79,11 @@ async def get_forecastable_columns(payload: ColumnsRequest, user=Depends(get_cur
             detail="This dataset has no numeric columns, so forecasting isn't available.",
         )
 
-    date_col = _find_date_column(df)
+    date_col = _resolve_date_column(df, payload.date_mapping)
     return {"numeric_columns": numeric_cols, "date_column": date_col}
 
 
-@router.post("")
+@router.post("", dependencies=[Depends(limit_analysis)])
 async def run_forecast(payload: ForecastRequest, user=Depends(get_current_user)):
     df = await run_in_threadpool(get_dataset_dataframe, payload.dataset_id, user.id)
 
@@ -88,15 +104,22 @@ async def run_forecast(payload: ForecastRequest, user=Depends(get_current_user))
             detail="Need at least 5 non-empty rows in this column to train a forecast model.",
         )
 
-    date_col = _find_date_column(df)
+    date_col = _resolve_date_column(df, payload.date_mapping)
+    if date_col == payload.target_column:
+        raise HTTPException(400, "Choose a numeric target different from the date column.")
     x_label = "time period"
     if date_col:
         dated = df[[date_col, payload.target_column]].dropna().reset_index(drop=True)
-        dated[date_col] = pd.to_datetime(dated[date_col], format="mixed", errors="coerce")
+        dated[date_col] = (
+            parse_text_dates(dated[date_col], payload.date_mapping.format)
+            if payload.date_mapping else pd.to_datetime(dated[date_col], format="mixed", errors="coerce", utc=True)
+        )
         dated = dated.dropna().sort_values(date_col).reset_index(drop=True)
         if len(dated) >= 5:
             working = dated
             x_label = date_col
+        elif payload.date_mapping:
+            raise HTTPException(400, "Need at least 5 rows with a valid configured date and numeric target.")
 
     # X = row order (0, 1, 2, ...) as the time axis. Kept intentionally simple
     # and explainable - a linear trend line, not a black-box model.

@@ -32,6 +32,7 @@ from typing import Any
 import pandas as pd
 
 from app.services.consensus import get_consensus_json
+from app.services.date_columns import DateFormat, parse_text_dates
 
 # A column this unique per row is almost certainly an identifier, not a
 # real segment - grouping by it would produce one row per group, which is
@@ -104,6 +105,7 @@ def analyze_root_cause(
     aggregation: str = "sum",
     direction: str = "decrease",
     segment_columns: list[str] | None = None,
+    date_format: DateFormat | None = None,
 ) -> RootCauseResult:
     """Splits the dataset's date range into two equal-length ADJACENT
     periods (earlier half = "before", later half = "after") rather than a
@@ -128,7 +130,10 @@ def analyze_root_cause(
         raise ValueError(f"Metric column '{metric_column}' must be numeric to aggregate.")
 
     working = df.copy()
-    working[date_column] = pd.to_datetime(working[date_column], errors="coerce")
+    working[date_column] = (
+        parse_text_dates(working[date_column], date_format)
+        if date_format else pd.to_datetime(working[date_column], errors="coerce")
+    )
     working = working.dropna(subset=[date_column, metric_column])
 
     if len(working) < 10:

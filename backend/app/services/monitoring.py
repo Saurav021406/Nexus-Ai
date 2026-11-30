@@ -12,6 +12,8 @@ from email.message import EmailMessage
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
+
 from app.config import settings
 from app.supabase_client import supabase_admin
 
@@ -161,17 +163,31 @@ def acknowledge_alert(alert_id: str, user_id: str) -> dict[str, Any] | None:
     return result.data[0] if result.data else None
 
 
-def _send_alert_email(user_id: str, rule_name: str, message_text: str) -> None:
+def _send_alert_email(user_id: str, rule_name: str, message_text: str, alert_id: str) -> None:
     user_response = supabase_admin.auth.admin.get_user_by_id(user_id)
     auth_user = getattr(user_response, "user", None)
     recipient = getattr(auth_user, "email", None)
     if not recipient:
         raise ValueError("The account has no email address for alert delivery.")
 
+    subject = f"Nexus AI alert: {rule_name}"
+    if settings.resend_configured:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {settings.resend_api_key}",
+                "Idempotency-Key": f"nexus-monitoring-{alert_id}",
+            },
+            json={"from": settings.resend_from_email, "to": [recipient], "subject": subject, "text": message_text},
+            timeout=10,
+        )
+        response.raise_for_status()
+        return
+
     message = EmailMessage()
     message["From"] = settings.smtp_from_email
     message["To"] = recipient
-    message["Subject"] = f"Nexus AI alert: {rule_name}"
+    message["Subject"] = subject
     message.set_content(message_text)
 
     with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as client:
@@ -183,96 +199,64 @@ def _send_alert_email(user_id: str, rule_name: str, message_text: str) -> None:
 
 
 def evaluate_rule(rule: dict[str, Any], value: float | None = None) -> dict[str, Any]:
+    checked_at = datetime.now(timezone.utc).isoformat()
     if value is None:
         value = read_metric_value(rule["source_table"], rule["metric_column"], rule["user_id"])
 
-    threshold = float(rule["threshold"])
-    triggered = value >= threshold if rule["comparison"] == "above" else value <= threshold
-    was_triggered = bool(rule.get("is_triggered"))
-    now = datetime.now(timezone.utc).isoformat()
+    result = _execute_storage(
+        lambda: supabase_admin.rpc("record_monitoring_evaluation", {
+            "p_rule_id": rule["id"],
+            "p_user_id": rule["user_id"],
+            "p_value": value,
+            "p_checked_at": checked_at,
+        }).execute()
+    ).data
+    if not result:
+        return rule
 
-    if triggered and not was_triggered:
-        alert = {
-            "rule_id": rule["id"],
-            "user_id": rule["user_id"],
-            "rule_name": rule["name"],
-            "metric_value": value,
-            "threshold": threshold,
-            "comparison": rule["comparison"],
-            "message": (
-                f"{rule['name']}: value {value:g} is "
-                f"{'at or above' if rule['comparison'] == 'above' else 'at or below'} "
-                f"the threshold {threshold:g}."
-            ),
-            "email_status": "pending" if rule.get("email_enabled") else "not_requested",
-        }
-        inserted_alerts = _execute_storage(
-            lambda: supabase_admin.table(ALERTS_TABLE).insert(alert).execute()
-        ).data or []
-        if not inserted_alerts:
-            raise MonitoringStorageError("Monitoring alert was not saved.")
-
-    update = {
-        "last_value": value,
-        "last_checked_at": now,
-        "is_triggered": triggered,
-    }
-    _execute_storage(
-        lambda: (
-            supabase_admin.table(RULES_TABLE)
-            .update(update)
-            .eq("id", rule["id"])
-            .eq("user_id", rule["user_id"])
-            .execute()
-        )
-    )
-
-    if triggered and not was_triggered and rule.get("email_enabled"):
-        alert_id = inserted_alerts[0].get("id")
-        if not alert_id:
-            raise MonitoringStorageError("Saved alert did not return an ID for email delivery tracking.")
+    alert = result.get("alert")
+    if alert and alert["email_status"] == "pending":
         try:
-            _send_alert_email(rule["user_id"], rule["name"], alert["message"])
+            _send_alert_email(alert["user_id"], alert["rule_name"], alert["message"], alert["id"])
         except Exception:
             email_status = "failed"
-            logger.exception("Could not deliver monitoring alert email for rule %s", rule.get("id"))
+            logger.exception("Could not deliver monitoring alert email for rule %s", rule["id"])
         else:
             email_status = "sent"
-
         _execute_storage(
             lambda: (
                 supabase_admin.table(ALERTS_TABLE)
                 .update({"email_status": email_status})
-                .eq("id", alert_id)
-                .eq("user_id", rule["user_id"])
+                .eq("id", alert["id"])
+                .eq("user_id", alert["user_id"])
                 .execute()
             )
         )
 
-    return {**rule, **update}
+    return result["rule"]
 
 
 def run_monitoring_cycle() -> None:
-    try:
-        rules = _execute_storage(
-            lambda: (
-                supabase_admin.table(RULES_TABLE)
-                .select("*")
-                .eq("is_active", True)
-                .execute()
-            )
-        ).data or []
-    except MonitoringStorageError:
-        logger.exception("Could not load monitoring rules")
-        return
-
-    for rule in rules:
+    cursor = None
+    while True:
         try:
-            evaluate_rule(rule)
-        except (ValueError, MonitoringStorageError):
-            logger.exception("Could not evaluate monitoring rule %s", rule.get("id"))
+            query = supabase_admin.table(RULES_TABLE).select("*").eq("is_active", True).order("id").limit(100)
+            if cursor is not None:
+                query = query.gt("id", cursor)
+            rules = _execute_storage(query.execute).data or []
         except Exception:
-            logger.exception("Unexpected error evaluating monitoring rule %s", rule.get("id"))
+            logger.exception("Could not load monitoring rules")
+            return
+        if not rules:
+            return
+        for rule in rules:
+            try:
+                evaluate_rule(rule)
+            except Exception:
+                logger.exception("Could not evaluate monitoring rule %s", rule.get("id"))
+        cursor = rules[-1]["id"]
+        if len(rules) < 100:
+            return
 
 
 async def monitoring_loop() -> None:

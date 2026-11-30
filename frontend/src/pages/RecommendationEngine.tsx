@@ -61,13 +61,7 @@ export default function RecommendationEngine({
 
   return (
     <div className="nexus-tool">
-      <div className="nexus-tool__intro">
-        <h3 className="text-lg font-semibold text-white">Recommendation Engine</h3>
-        <p className="mt-1 text-sm text-slate-400">
-          Find products a customer may like from customer-product interactions in this dataset. Recommendations
-          are ranked using products interacted with by similar customers.
-        </p>
-      </div>
+      <p className="nexus-page-note">Find products a customer may like based on interactions from similar customers.</p>
 
       <form onSubmit={generateRecommendations} className="nexus-tool__form space-y-5">
         <div className="grid gap-4 sm:grid-cols-2">
