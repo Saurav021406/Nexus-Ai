@@ -1,5 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "codex/nexus-ai-security-checkpoint": false
+    }
+  },
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",

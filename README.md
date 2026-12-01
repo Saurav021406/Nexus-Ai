@@ -133,6 +133,8 @@ The script lists the archive successfully before publishing it. Configure a recu
 
 On Windows, `backend/scripts/backup-encrypted.ps1` supports an owner-restricted destination and a PostgreSQL credential protected with Windows DPAPI. It checks that `pg_restore` can read the complete archive before publishing an encrypted `.dump.dpapi` file and keeps the unencrypted archive in memory. Use `-VerifyArchive` with `-PgBin` to verify an encrypted file under the same Windows account. DPAPI backups require that account’s Windows encryption keys for recovery. Use a separately recoverable encrypted off-site backup for laptop-loss recovery.
 
+Run `python -m scripts.backup_storage --destination <protected-directory>` from `backend` with the backend environment configured to export the private `datasets` bucket on Windows. The script encrypts object data and the manifest with DPAPI, checks the object inventory before and after export, and verifies each object's size and SHA-256 hash before publishing the archive. Run `python -m scripts.backup_storage --verify <archive.zip>` under the same Windows account to check a saved archive.
+
 ## Workspace features
 
 - **PowerPoint.** Use **PowerPoint** for an editable deck from source notes or export an approved report from **AI analysis**. Deck generation uses the project's configured AI providers.
