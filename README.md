@@ -131,6 +131,8 @@ pwsh -File backend/scripts/backup-database.ps1 -PgService nexus-backup -BackupDi
 
 The script lists the archive successfully before publishing it. Configure a recurring run in the runner’s scheduler and periodically restore into a disposable, isolated project to prove recovery works. Store a protected off-site copy and set a retention schedule. Export the Supabase Storage objects separately so the backed-up metadata can be paired with the uploaded files. Database archives do not contain the object bytes. Supabase’s project settings and OAuth or SMTP credentials also have their own configuration and recovery process.
 
+On Windows, `backend/scripts/backup-encrypted.ps1` supports an owner-restricted destination and a PostgreSQL credential protected with Windows DPAPI. It checks that `pg_restore` can read the complete archive before publishing an encrypted `.dump.dpapi` file and keeps the unencrypted archive in memory. Use `-VerifyArchive` with `-PgBin` to verify an encrypted file under the same Windows account. DPAPI backups require that account’s Windows encryption keys for recovery. Use a separately recoverable encrypted off-site backup for laptop-loss recovery.
+
 ## Workspace features
 
 - **PowerPoint.** Use **PowerPoint** for an editable deck from source notes or export an approved report from **AI analysis**. Deck generation uses the project's configured AI providers.

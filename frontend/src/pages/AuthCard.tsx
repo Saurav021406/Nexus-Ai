@@ -15,7 +15,15 @@ export default function AuthCard({ children }: { children: ReactNode }) {
       <div className="nexus-auth-layout">
         <div className="nexus-auth-content space-y-6">{children}<PolicyLinks /></div>
         <figure className="nexus-auth-visual">
-          <img src="/nexus-auth-studio.webp" alt="Colleagues working together in a studio" />
+          <div className="nexus-auth-scene" aria-hidden="true">
+            <div className="nexus-scene-grid" />
+            <div className="nexus-scene-orbit nexus-scene-orbit-outer"><span /></div>
+            <div className="nexus-scene-orbit nexus-scene-orbit-middle"><span /></div>
+            <div className="nexus-scene-orbit nexus-scene-orbit-inner"><span /></div>
+            <div className="nexus-scene-cube">
+              <span /><span /><span /><span /><span /><span />
+            </div>
+          </div>
           <figcaption>Find the story in your data.</figcaption>
         </figure>
       </div>
