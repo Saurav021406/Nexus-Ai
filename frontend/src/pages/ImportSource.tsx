@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiFetch } from '../lib/api'
 import { labels, type Locale } from '../lib/locale'
+import { supabase } from '../lib/supabaseClient'
 import type { AnalysisResult } from './UploadDataset'
 
 const accepted = '.csv,.xlsx,.xls,.pdf,.docx,.json,.zip,.png,.jpg,.jpeg,.webp'
+const directUploadThreshold = 4_000_000
 
 export default function ImportSource({ locale, onImport }: {
   locale: Locale; onImport: (result: AnalysisResult) => void
@@ -26,14 +28,14 @@ export default function ImportSource({ locale, onImport }: {
     return () => { controller.abort(); pending.current?.abort() }
   }, [])
 
-  async function importData(path: string, body: FormData | string) {
+  async function importData(request: (signal: AbortSignal) => Promise<AnalysisResult>) {
     if (pending.current) return
     const controller = new AbortController()
     pending.current = controller
     setError('')
     setBusy(true)
     try {
-      const result = await apiFetch(path, { method: 'POST', body, signal: controller.signal })
+      const result = await request(controller.signal)
       if (!controller.signal.aborted) onImport(result)
     } catch (err) {
       if (!controller.signal.aborted) setError((err as Error).message)
@@ -45,9 +47,23 @@ export default function ImportSource({ locale, onImport }: {
 
   function sendFile(file?: File) {
     if (!file) return
-    const data = new FormData()
-    data.append('file', file)
-    void importData('/datasets/upload', data)
+    void importData(async (signal) => {
+      if (file.size <= directUploadThreshold) {
+        const body = new FormData()
+        body.append('file', file)
+        return apiFetch('/datasets/upload', { method: 'POST', body, signal })
+      }
+      const metadata = { filename: file.name, size_bytes: file.size }
+      const { upload_id, path, token } = await apiFetch('/datasets/upload/signed', {
+        method: 'POST', body: JSON.stringify(metadata), signal,
+      })
+      signal.throwIfAborted()
+      const { error } = await supabase.storage.from('datasets').uploadToSignedUrl(path, token, file)
+      if (error) throw new Error(error.message)
+      return apiFetch('/datasets/upload/complete', {
+        method: 'POST', body: JSON.stringify({ ...metadata, upload_id }), signal,
+      })
+    })
   }
 
   return (
@@ -82,7 +98,9 @@ export default function ImportSource({ locale, onImport }: {
       </div>
       <form className="nexus-source" onSubmit={(event) => {
         event.preventDefault()
-        if (source) void importData('/connectors/database/import', JSON.stringify({ source }))
+        if (source) void importData((signal) => apiFetch('/connectors/database/import', {
+          method: 'POST', body: JSON.stringify({ source }), signal,
+        }))
       }}>
         <div>
           <h2>{t.importDb}</h2>

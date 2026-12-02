@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from hmac import compare_digest
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -43,9 +44,21 @@ async def get_monitor_rules(user=Depends(get_current_user)):
         _raise_monitoring_error(error)
     return {
         "rules": rules,
-        "poll_interval_seconds": monitoring.POLL_INTERVAL_SECONDS,
+        "poll_interval_seconds": 15 * 60 if settings.vercel else monitoring.POLL_INTERVAL_SECONDS,
         "email_available": settings.alert_email_configured,
     }
+
+
+@router.post("/scheduled-check", include_in_schema=False)
+async def run_scheduled_monitoring_check(authorization: str = Header(default="")):
+    if not settings.vercel or not settings.cron_secret:
+        raise HTTPException(status_code=404, detail="Not found")
+    expected = f"Bearer {settings.cron_secret}".encode()
+    if not compare_digest(authorization.encode(), expected):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    if not await run_in_threadpool(monitoring.run_monitoring_cycle):
+        raise HTTPException(status_code=503, detail="Some monitoring rules could not be checked.")
+    return {"status": "ok"}
 
 
 @router.post("/preview")

@@ -1,5 +1,23 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "container",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    }
+  ],
+  "schedules": {
+    "monitoring": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/monitoring/scheduled-check",
+      "requestMethod": "POST"
+    }
+  },
   "git": {
     "deploymentEnabled": {
       "codex/nexus-ai-security-checkpoint": false

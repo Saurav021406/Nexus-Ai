@@ -41,6 +41,9 @@ from app.services.monitoring import monitoring_loop
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    if settings.vercel:
+        yield
+        return
     monitor_task = asyncio.create_task(monitoring_loop())
     try:
         yield

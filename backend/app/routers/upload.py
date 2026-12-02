@@ -1,12 +1,13 @@
 import json
 import math
 import uuid
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 
 import pandas as pd
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.deps import get_current_user, require_editor
 from app.services.datasets import get_dataset_dataframe
@@ -30,6 +31,83 @@ BUCKET_NAME = "datasets"
 # on a genuinely large file.
 MAX_FILE_SIZE_MB = 100
 ALLOWED_EXTENSIONS = TABULAR_EXTENSIONS + DOCUMENT_EXTENSIONS + (".zip",)
+
+
+class SignedDatasetUpload(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
+    size_bytes: int = Field(gt=0, le=MAX_FILE_SIZE_MB * 1024 * 1024)
+
+
+class CompleteDatasetUpload(SignedDatasetUpload):
+    upload_id: uuid.UUID
+
+
+def _validate_file_extension(filename: str | None) -> None:
+    if not filename or not filename.lower().endswith(ALLOWED_EXTENSIONS):
+        raise HTTPException(400, "Use CSV, XLSX, XLS, JSON, PDF, DOCX, PNG, JPEG, WebP, or ZIP.")
+
+
+def _upload_prefix(user_id: str) -> str:
+    return f"{user_id}/pending-imports"
+
+
+def _remove_stale_uploads(bucket, prefix: str) -> None:
+    try:
+        entries = bucket.list(prefix, {"limit": 100, "sortBy": {"column": "created_at", "order": "asc"}})
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=3)
+        expired_paths = []
+        for entry in entries:
+            if not entry.get("created_at") or not entry.get("id"):
+                continue
+            name = str(uuid.UUID(entry["name"]))
+            if datetime.fromisoformat(entry["created_at"]) < cutoff:
+                expired_paths.append(f"{prefix}/{name}")
+        if expired_paths:
+            bucket.remove(expired_paths)
+    except Exception:
+        # A cleanup failure shouldn't make a valid upload unavailable.
+        return
+
+
+@router.post("/upload/signed", dependencies=[Depends(rate_limit("dataset_upload", 10, 60))])
+def sign_dataset_upload(payload: SignedDatasetUpload, user=Depends(require_editor)):
+    _validate_file_extension(payload.filename)
+    prefix = _upload_prefix(user.id)
+    upload_id = str(uuid.uuid4())
+    bucket = supabase_admin.storage.from_(BUCKET_NAME)
+    _remove_stale_uploads(bucket, prefix)
+    try:
+        signed = bucket.create_signed_upload_url(f"{prefix}/{upload_id}")
+    except Exception as error:
+        raise HTTPException(502, "Could not start the file upload. Please try again.") from error
+    return {"upload_id": upload_id, "path": signed["path"], "token": signed["token"]}
+
+
+@router.post("/upload/complete", dependencies=[Depends(rate_limit("dataset_upload_complete", 10, 60))])
+def complete_dataset_upload(payload: CompleteDatasetUpload, user=Depends(require_editor)):
+    _validate_file_extension(payload.filename)
+    dataset_id = str(payload.upload_id)
+    existing = (
+        supabase_admin.table("datasets").select("filename, analysis").eq("id", dataset_id)
+        .eq("user_id", user.id).limit(1).execute().data
+    )
+    if existing:
+        return {"dataset_id": dataset_id, "filename": existing[0]["filename"], **json.loads(existing[0]["analysis"])}
+    bucket = supabase_admin.storage.from_(BUCKET_NAME)
+    path = f"{_upload_prefix(user.id)}/{dataset_id}"
+    try:
+        raw_bytes = bucket.download(path)
+    except Exception as error:
+        raise HTTPException(400, "The uploaded file was not found. Upload it again.") from error
+    if len(raw_bytes) != payload.size_bytes:
+        raise HTTPException(400, "The uploaded file has a different size. Upload it again.")
+    result = process_upload(payload.filename, raw_bytes, user.id, dataset_id=dataset_id)
+    try:
+        bucket.remove([path])
+    except Exception:
+        # The dataset is saved. Keep retrying safe even if cleanup is deferred.
+        pass
+    return result
 
 
 def _dtype_to_simple(dtype) -> str:
@@ -79,11 +157,7 @@ async def upload_dataset(
     file: UploadFile = File(...),
     user=Depends(require_editor),
 ):
-    if not file.filename or not file.filename.lower().endswith(ALLOWED_EXTENSIONS):
-        raise HTTPException(
-            status_code=400,
-            detail="Use CSV, XLSX, XLS, JSON, PDF, DOCX, PNG, JPEG, WebP, or ZIP.",
-        )
+    _validate_file_extension(file.filename)
 
     raw_bytes = await file.read(MAX_FILE_SIZE_MB * 1024 * 1024 + 1)
     if len(raw_bytes) == 0:
@@ -98,7 +172,7 @@ async def upload_dataset(
     return await run_in_threadpool(process_upload, file.filename, raw_bytes, user.id)
 
 
-def process_upload(filename: str, raw_bytes: bytes, user_id: str) -> dict:
+def process_upload(filename: str, raw_bytes: bytes, user_id: str, *, dataset_id: str | None = None) -> dict:
     stored_filename = filename
     if filename.lower().endswith(".zip"):
         try:
@@ -120,13 +194,16 @@ def process_upload(filename: str, raw_bytes: bytes, user_id: str) -> dict:
             raise HTTPException(400, str(error)) from error
     else:
         analysis = _handle_tabular_upload(filename, raw_bytes)
-    return store_dataset(filename, stored_filename, raw_bytes, analysis, user_id)
+    return store_dataset(filename, stored_filename, raw_bytes, analysis, user_id, dataset_id=dataset_id)
 
 
-def store_dataset(filename: str, stored_filename: str, raw_bytes: bytes, analysis: dict, user_id: str) -> dict:
+def store_dataset(
+    filename: str, stored_filename: str, raw_bytes: bytes, analysis: dict, user_id: str,
+    *, dataset_id: str | None = None,
+) -> dict:
     if len(raw_bytes) > MAX_FILE_SIZE_MB * 1024 * 1024:
         raise HTTPException(413, "The prepared dataset exceeds the 100 MB storage limit.")
-    dataset_id = str(uuid.uuid4())
+    dataset_id = dataset_id or str(uuid.uuid4())
     safe_filename = stored_filename.replace("/", "_").replace("\\", "_")
     storage_path = f"{user_id}/{dataset_id}_{safe_filename}"
 

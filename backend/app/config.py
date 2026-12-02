@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     smtp_from_email: str = ""
     resend_api_key: str = ""
     resend_from_email: str = ""
+    vercel: bool = False
+    cron_secret: str = ""
+    nexus_model_storage_secret: str = ""
     nexus_admin_user_ids: str = ""
     nexus_require_admin_mfa: bool = False
     nexus_default_role: Literal["analyst", "viewer"] = "analyst"

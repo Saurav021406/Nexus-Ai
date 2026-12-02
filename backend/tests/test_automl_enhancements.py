@@ -1,9 +1,11 @@
+from unittest.mock import MagicMock
+
 import numpy as np
 import pandas as pd
 import pytest
 from sklearn.datasets import make_classification, make_regression
 
-from app.services import automl
+from app.services import automl, trained_models
 
 
 def _classification_df(n_samples=200, n_features=5, random_state=0):
@@ -164,6 +166,28 @@ def test_predict_with_regression_model_has_no_probabilities():
 
     assert len(response["predictions"]) == 2
     assert "probabilities" not in response
+
+
+def test_vercel_model_survives_cold_start_and_rejects_tampering(monkeypatch):
+    df, target_col = _regression_df(n_samples=40, n_features=3)
+    result, model, _, names, transformer = automl.train_and_compare(df, target_col)
+    monkeypatch.setattr(automl.settings, "vercel", True)
+    monkeypatch.setattr(automl.settings, "nexus_model_storage_secret", "private-test-signing-secret-32-characters")
+    private_storage = MagicMock()
+    monkeypatch.setattr(trained_models, "supabase_admin", private_storage)
+    bucket = private_storage.storage.from_.return_value
+    model_id = automl.register_model(model, transformer, names, result.problem_type, target_col, "owner", "dataset")
+    path, signed_model, _ = bucket.upload.call_args.args
+    assert path == f"owner/trained-models/{model_id}"
+    rows = df.drop(columns=[target_col]).head(2).to_dict(orient="records")
+    warm = automl.predict_with_model(model_id, "owner", rows)
+    automl._model_registry.pop(model_id)
+    bucket.download.return_value = signed_model
+    assert automl.predict_with_model(model_id, "owner", rows) == warm
+    automl._model_registry.pop(model_id)
+    assert trained_models.load_trained_model(model_id, "different-owner") is None
+    bucket.download.return_value = signed_model[:-1] + bytes([signed_model[-1] ^ 1])
+    assert trained_models.load_trained_model(model_id, "owner") is None
 
 
 def test_predict_with_wrong_user_id_is_rejected():

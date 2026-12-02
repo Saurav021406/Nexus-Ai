@@ -139,10 +139,9 @@ def _run_automl(
     # Version history (same Human Approval Hooks table routers/agent.py
     # already uses for Multi-Agent results, and routers/cleaning.py now
     # uses for cleaning runs - see services/approvals.py). Note: model_id
-    # is saved for reference, but the actual trained model behind it is
-    # in-memory only (see automl.py's MODEL_REGISTRY_TTL_SECONDS) - a
-    # historical run's model_id will stop working for /automl/predict
-    # after that TTL, even though the metrics/SHAP/summary here stay
+    # is saved for reference, but a historical run's model_id stops working
+    # for /automl/predict after MODEL_REGISTRY_TTL_SECONDS,
+    # even though the metrics/SHAP/summary here stay
     # available forever.
     version = approvals.create_version(
         resource_type=RESOURCE_TYPE,

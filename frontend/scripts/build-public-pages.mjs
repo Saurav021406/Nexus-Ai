@@ -13,9 +13,11 @@ if (siteUrl && (siteUrl.protocol !== 'https:' || siteUrl.pathname !== '/' ||
 }
 
 if (process.env.VERCEL_ENV === 'production') {
-  const apiUrl = URL.canParse(env.VITE_API_BASE_URL) ? new URL(env.VITE_API_BASE_URL) : null
-  if (!apiUrl || apiUrl.protocol !== 'https:' || apiUrl.username || apiUrl.password ||
-      apiUrl.search || apiUrl.hash || /^(localhost|127\.|\[::1\]$)/i.test(apiUrl.hostname)) {
+  const apiBase = env.VITE_API_BASE_URL
+  const apiUrl = URL.canParse(apiBase) ? new URL(apiBase) : null
+  const sameOriginApi = apiBase === '/api' && process.env.NEXUS_SERVE_API_SAME_ORIGIN === '1'
+  if (!sameOriginApi && (!apiUrl || apiUrl.protocol !== 'https:' || apiUrl.username || apiUrl.password ||
+      apiUrl.search || apiUrl.hash || /^(localhost|127\.|\[::1\]$)/i.test(apiUrl.hostname))) {
     throw new Error('VITE_API_BASE_URL must point to the hosted HTTPS backend for a Vercel production deploy.')
   }
   if (!siteUrl || /^(localhost|127\.|\[::1\]$)/i.test(siteUrl.hostname)) {

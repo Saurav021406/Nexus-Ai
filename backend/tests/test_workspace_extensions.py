@@ -1,5 +1,6 @@
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 from zipfile import ZipFile
 
 from fastapi import FastAPI, Request
@@ -37,8 +38,42 @@ def test_viewer_cannot_upload_import_or_manage_team():
     )
     client = TestClient(app)
     assert client.post("/datasets/upload", files={"file": ("data.csv", b"a\n1")}).status_code == 403
+    assert client.post("/datasets/upload/signed", json={"filename": "data.csv", "size_bytes": 5}).status_code == 403
     assert client.post("/connectors/database/import", json={"source": "kpis"}).status_code == 403
     assert client.get("/team/users").status_code == 403
+
+
+def test_signed_import_is_owned_and_a_completed_request_can_be_retried(monkeypatch):
+    app = FastAPI()
+    app.include_router(upload.router)
+    user = SimpleNamespace(id="signed-import-test-owner", app_metadata={"nexus_role": "analyst"})
+    app.dependency_overrides[get_current_user] = lambda: user
+    storage = MagicMock()
+    storage.create_signed_upload_url.side_effect = lambda path: {"path": path, "token": "test"}
+    storage.download.return_value = b"a\n1\n"
+    supabase = MagicMock()
+    supabase.storage.from_.return_value = storage
+    lookup = supabase.table.return_value.select.return_value.eq.return_value.eq.return_value.limit.return_value
+    lookup.execute.side_effect = [
+        SimpleNamespace(data=[]),
+        SimpleNamespace(data=[{"filename": "data.csv", "analysis": '{"kind": "tabular"}'}]),
+    ]
+    monkeypatch.setattr(upload, "supabase_admin", supabase)
+    client = TestClient(app)
+    metadata = {"filename": "data.csv", "size_bytes": 4}
+    signed = client.post("/datasets/upload/signed", json=metadata)
+    assert signed.status_code == 200
+    intent = signed.json()
+    assert intent["path"] == f'{user.id}/pending-imports/{intent["upload_id"]}'
+    complete = {**metadata, "upload_id": intent["upload_id"]}
+    result = client.post("/datasets/upload/complete", json=complete)
+    assert result.status_code == 200
+    assert result.json()["dataset_id"] == intent["upload_id"]
+    assert result.json()["row_count"] == 1
+    storage.download.assert_called_once_with(intent["path"])
+    storage.remove.assert_called_once_with([intent["path"]])
+    assert client.post("/datasets/upload/complete", json=complete).json()["dataset_id"] == intent["upload_id"]
+    storage.download.assert_called_once()
 
 
 def test_database_snapshot_uses_owner_token_and_explicit_columns(monkeypatch):

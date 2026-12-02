@@ -8,8 +8,11 @@ backend/.env
 frontend/node_modules/
 frontend/dist/
 frontend/.env
+frontend/container-public.env
 
 # general
 .DS_Store
 *.log
 *.csv
+.vercel
+.env*

@@ -5,6 +5,7 @@
 !backend/requirements.txt
 !frontend/
 !frontend/index.html
+!frontend/container-public.env
 !frontend/package.json
 !frontend/package-lock.json
 !frontend/postcss.config.js

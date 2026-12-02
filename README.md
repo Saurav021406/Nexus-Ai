@@ -65,6 +65,14 @@ In Cloudflare Turnstile, add the public hostname to the widget. In Supabase URL 
 
 Import this GitHub repository in Vercel with `frontend` as the Root Directory. The checked-in configuration runs the Vite production build and publishes `dist`. Host the FastAPI container separately to preserve uploads, ML dependencies, and the monitoring loop. Set `VITE_API_BASE_URL` to its HTTPS API address without a trailing slash, and add the exact Vercel app origin to the backend's `CORS_ORIGINS`. Set `VITE_PUBLIC_SITE_URL` to the stable Vercel or custom domain, then configure the current Supabase redirect allowlist and Turnstile hostname for that domain.
 
+The Nexus AI Vercel frontend routes `/api/*` to the deployed Vercel container. Set `VITE_API_BASE_URL=/api` and `NEXUS_SERVE_API_SAME_ORIGIN=1` for this site. The browser keeps its existing origin for sign-in and dataset access. API responses are excluded from the rewrite cache.
+
+To test the Vercel Container deployment, use the repository root and the Container framework preset. Set `PORT=8000`, enable Vercel system environment variables, and use the Docker build arguments listed above. The Docker build uses same-origin `/api`. Configure the backend environment on Vercel and set a random `CRON_SECRET` and independent `NEXUS_MODEL_STORAGE_SECRET` as sensitive environment variables. Vercel Schedules invokes `/api/monitoring/scheduled-check` every 15 minutes on Hobby, subject to scheduling jitter. The model storage key signs private model artifacts so predictions can resume on a new instance.
+
+If Vercel's CLI container builder omits the Docker build arguments, set the four public `VITE_*` build values in `frontend/container-public.env` for the deployment. This file is ignored by Git and is used only in the frontend build stage. Keep backend keys and credentials in Vercel's runtime environment.
+
+Before promoting the container deployment, verify `/api/health`, sign in with a test account, and verify an authenticated scheduler run in Vercel. Test uploads, reports, and AutoML with representative data. The Import data screen sends files above 4 MB directly to private Supabase Storage, within the Storage project's upload limits. AutoML batch prediction CSV uploads are still subject to Vercel's request-body limit.
+
 ### Clerk and Resend cutover
 
 - Keep the current Supabase login working while staging Clerk. Set each imported Clerk user's `external_id` to the existing Supabase user UUID. From `backend`, run `python -m scripts.verify_clerk_mapping` with the staging `CLERK_SECRET_KEY` in the shell environment. It reports missing or duplicate mappings, unknown external IDs, and mismatches in previously verified email addresses. The UUID owns datasets and storage objects, and the existing backend uses Supabase Auth for roles, deletion, and database connector credentials. Test ownership, role checks, revocation, account deletion, and MFA in staging before cutting over.

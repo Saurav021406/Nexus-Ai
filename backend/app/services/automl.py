@@ -63,7 +63,9 @@ from sklearn.preprocessing import LabelEncoder, OneHotEncoder, StandardScaler
 from sklearn.svm import SVC, SVR
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
+from app.config import settings
 from app.services.consensus import get_consensus_json
+from app.services.trained_models import load_trained_model, save_trained_model
 
 try:
     from catboost import CatBoostClassifier, CatBoostRegressor
@@ -940,8 +942,8 @@ def register_model(
 ) -> str:
     """Persists a freshly-trained model + its exact preprocessing so
     predict_with_model() can use it later on new rows, without retraining.
-    In-memory only (see MODEL_REGISTRY_TTL_SECONDS above for the trade-off
-    this accepts) - a server restart clears it, same as services/cache.py.
+    Keep the memory cache for repeated requests. On Vercel, also save a signed
+    copy in private storage so predictions can run on a different instance.
 
     background_sample (a small slice of the held-out test set, already
     transformed) is stored purely so explain_single_prediction() can use
@@ -950,19 +952,22 @@ def register_model(
     original dataframe at predict time would mean keeping that around too.
     """
     model_id = str(uuid.uuid4())
+    entry = {
+        "model": model,
+        "transformer": transformer,
+        "feature_names": feature_names,
+        "problem_type": problem_type,
+        "target_column": target_column,
+        "user_id": user_id,
+        "dataset_id": dataset_id,
+        "background_sample": background_sample,
+        "expires_at": time.time() + ttl_seconds,
+    }
+    if settings.vercel:
+        save_trained_model(model_id, entry)
     with _model_registry_lock:
         _evict_expired_models_locked()
-        _model_registry[model_id] = {
-            "model": model,
-            "transformer": transformer,
-            "feature_names": feature_names,
-            "problem_type": problem_type,
-            "target_column": target_column,
-            "user_id": user_id,
-            "dataset_id": dataset_id,
-            "background_sample": background_sample,
-            "expires_at": time.time() + ttl_seconds,
-        }
+        _model_registry[model_id] = entry
     return model_id
 
 
@@ -974,9 +979,15 @@ def _get_owned_model(model_id: str, user_id: str) -> dict[str, Any] | None:
     with _model_registry_lock:
         _evict_expired_models_locked()
         entry = _model_registry.get(model_id)
-        if entry is None or entry["user_id"] != user_id:
-            return None
-        return entry
+        if entry is not None:
+            return entry if entry["user_id"] == user_id else None
+    if not settings.vercel:
+        return None
+    entry = load_trained_model(model_id, user_id)
+    if entry is not None:
+        with _model_registry_lock:
+            _model_registry[model_id] = entry
+    return entry
 
 
 def predict_with_model(model_id: str, user_id: str, rows: list[dict], explain: bool = False) -> dict:

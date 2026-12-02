@@ -236,7 +236,8 @@ def evaluate_rule(rule: dict[str, Any], value: float | None = None) -> dict[str,
     return result["rule"]
 
 
-def run_monitoring_cycle() -> None:
+def run_monitoring_cycle() -> bool:
+    all_rules_checked = True
     cursor = None
     while True:
         try:
@@ -246,17 +247,18 @@ def run_monitoring_cycle() -> None:
             rules = _execute_storage(query.execute).data or []
         except Exception:
             logger.exception("Could not load monitoring rules")
-            return
+            return False
         if not rules:
-            return
+            return all_rules_checked
         for rule in rules:
             try:
                 evaluate_rule(rule)
             except Exception:
+                all_rules_checked = False
                 logger.exception("Could not evaluate monitoring rule %s", rule.get("id"))
         cursor = rules[-1]["id"]
         if len(rules) < 100:
-            return
+            return all_rules_checked
 
 
 async def monitoring_loop() -> None:
