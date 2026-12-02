@@ -91,6 +91,7 @@ async def audit_authenticated_mutations(request: Request, call_next):
 
     duration_ms = int((time.perf_counter() - started_at) * 1000)
     await _write_audit_event(request, response.status_code, duration_ms)
+    response.headers["Cache-Control"] = "private, no-store"
     endpoint = getattr(request.scope.get("route"), "path", request.url.path)
     if response.status_code >= 500 and not endpoint.startswith("/operations/"):
         await run_in_threadpool(operations.record_event, "server_error", "api")
