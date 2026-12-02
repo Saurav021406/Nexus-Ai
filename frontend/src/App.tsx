@@ -209,9 +209,8 @@ function SessionApp({ account }: { account: boolean }) {
     const saved = window.localStorage.getItem('nexus-locale')
     return saved === 'hi' || saved === 'es' ? saved : 'en'
   })
-  const [passwordRecovery, setPasswordRecovery] = useState(
-    () => new URLSearchParams(window.location.search).get('mode') === 'reset-password',
-  )
+  const [passwordRecovery, setPasswordRecovery] = useState(false)
+  const recoveryLanding = new URLSearchParams(window.location.search).get('mode') === 'reset-password'
 
   useEffect(() => {
     window.localStorage.setItem('nexus-locale', locale)
@@ -238,8 +237,10 @@ function SessionApp({ account }: { account: boolean }) {
   </PublicPage>
   if (accountDeleted) return <PublicPage title="Account deleted"><p>Your account and active workspace data were removed.</p>
     <a className="nexus-utility inline-flex" href="/">Return to sign in</a></PublicPage>
-  if (passwordRecovery && !session) return <PublicPage title="Password reset link expired or invalid">
-    <p>Request a new link from the sign-in page.</p><a className="nexus-utility inline-flex" href="/">Back to sign in</a>
+  if ((recoveryLanding || passwordRecovery) && !(passwordRecovery && session)) return <PublicPage title="Password reset link expired or invalid">
+    <p>Request a fresh link using the email address on your account.</p>
+    <a className="nexus-primary inline-flex" href="/?mode=forgot-password">Request a new reset link</a>
+    <a className="nexus-utility inline-flex" href="/">Back to sign in</a>
   </PublicPage>
   if (session && needsAuthenticator(session))
     return <AuthenticatorChallenge factors={session.user.factors ?? []} />

@@ -9,7 +9,7 @@ export type Locale = keyof typeof locales
 const en = {
   workspace: 'Data workspace', tools: 'Workspace tools', language: 'Language', signOut: 'Sign out',
   upload: 'Import data', profile: 'Data profile', clean: 'Clean data', eda: 'Explore data', visualize: 'Visualize',
-  analysis: 'AI analysis', agent: 'Multi-agent', chat: 'Ask your data', forecast: 'Forecast', automl: 'AutoML',
+  analysis: 'Analysis & reports', agent: 'Multi-agent', chat: 'Ask your data', forecast: 'Forecast', automl: 'AutoML',
   'root-cause': 'Root cause', recommendations: 'Recommendations', meeting: 'Meeting intelligence',
   email: 'Email generator', monitoring: 'Live monitoring', history: 'Dataset history', usage: 'Usage',
   'audit-logs': 'Audit logs', team: 'Team access',
@@ -37,7 +37,7 @@ type Labels = Record<keyof typeof en, string>
 const hi: Labels = {
   workspace: 'डेटा कार्यक्षेत्र', tools: 'कार्यक्षेत्र के टूल', language: 'भाषा', signOut: 'साइन आउट',
   upload: 'डेटा इम्पोर्ट करें', profile: 'डेटा प्रोफ़ाइल', clean: 'डेटा साफ़ करें', eda: 'डेटा का विश्लेषण', visualize: 'चार्ट',
-  analysis: 'AI विश्लेषण', agent: 'मल्टी-एजेंट', chat: 'डेटा से पूछें', forecast: 'पूर्वानुमान', automl: 'AutoML',
+  analysis: 'विश्लेषण और रिपोर्ट', agent: 'मल्टी-एजेंट', chat: 'डेटा से पूछें', forecast: 'पूर्वानुमान', automl: 'AutoML',
   'root-cause': 'मूल कारण', recommendations: 'सुझाव', meeting: 'मीटिंग विश्लेषण', email: 'ईमेल बनाएँ',
   monitoring: 'लाइव निगरानी', history: 'डेटासेट इतिहास', usage: 'उपयोग', 'audit-logs': 'ऑडिट लॉग',
   team: 'टीम की पहुँच', dataTools: 'डेटा तैयार करें', analysisTools: 'विश्लेषण',
@@ -62,7 +62,7 @@ const hi: Labels = {
 const es: Labels = {
   workspace: 'Espacio de datos', tools: 'Herramientas', language: 'Idioma', signOut: 'Cerrar sesión',
   upload: 'Importar datos', profile: 'Perfil de datos', clean: 'Limpiar datos', eda: 'Explorar datos', visualize: 'Visualizar',
-  analysis: 'Análisis con IA', agent: 'Multiagente', chat: 'Consulta tus datos', forecast: 'Pronóstico', automl: 'AutoML',
+  analysis: 'Análisis e informes', agent: 'Multiagente', chat: 'Consulta tus datos', forecast: 'Pronóstico', automl: 'AutoML',
   'root-cause': 'Causa raíz', recommendations: 'Recomendaciones', meeting: 'Análisis de reuniones',
   email: 'Redactar correo', monitoring: 'Monitoreo en vivo', history: 'Historial de datos', usage: 'Uso',
   'audit-logs': 'Registros de auditoría', team: 'Acceso del equipo',

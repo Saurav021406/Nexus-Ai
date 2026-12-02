@@ -195,9 +195,8 @@
   }
 
   .nexus-mobile-nav { display: none; }
-  .nexus-nav-menu, .nexus-nav-primary, .nexus-nav-groups, .nexus-nav-sublist { display: grid; gap: 0.15rem; }
-  .nexus-nav-menu { gap: 0.65rem; }
-  .nexus-nav-groups { padding-top: 0.65rem; border-top: 1px solid var(--nexus-edge); }
+  .nexus-nav-primary, .nexus-nav-groups, .nexus-nav-sublist { display: grid; gap: 0.15rem; }
+  .nexus-nav-groups { margin-top: 0.65rem; padding-top: 0.65rem; border-top: 1px solid var(--nexus-edge); }
   .nexus-nav-sublist {
     margin: 0.12rem 0.35rem 0.4rem 0.85rem;
     padding-inline-start: 0.4rem;
@@ -544,8 +543,10 @@
     .nexus-layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
     .nexus-sidebar { position: static; max-height: none; padding: 0.15rem; border: 0; overflow: visible; }
     .nexus-mobile-nav { display: flex; border-color: var(--nexus-edge); background: #132223; padding: 0.55rem 0.8rem; }
-    .nexus-sidebar[data-mobile-open="false"] .nexus-nav-menu { display: none; }
-    .nexus-nav-menu { margin-top: 0.45rem; padding: 0.5rem; border: 1px solid var(--nexus-edge); border-radius: 0.65rem; }
+    .nexus-nav-primary { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; margin-bottom: 0.45rem; }
+    .nexus-nav-primary .nexus-nav-link { height: 100%; min-height: 2.75rem; border-color: var(--nexus-edge); text-align: center; }
+    .nexus-sidebar[data-mobile-open="false"] .nexus-nav-groups { display: none; }
+    .nexus-nav-groups { margin-top: 0.45rem; padding: 0.5rem; border: 1px solid var(--nexus-edge); border-radius: 0.65rem; }
     .nexus-account-info { display: none; }
   }
 

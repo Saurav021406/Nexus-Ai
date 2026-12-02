@@ -50,30 +50,28 @@ export default function WorkspaceNavigation({ items, active, locale, onSelect }:
 
   return (
     <nav aria-label={t.tools} className="nexus-sidebar" data-mobile-open={mobileOpen}>
+      <ul className="nexus-nav-primary">{items.filter((item) => item.group === 'primary').map(renderTool)}</ul>
       <button type="button" className="nexus-mobile-nav" aria-expanded={mobileOpen}
         aria-controls={`${id}-tools`} onClick={() => setMobileOpen((open) => !open)}>
         {t.tools}
       </button>
-      <div className="nexus-nav-menu" id={`${id}-tools`}>
-        <ul className="nexus-nav-primary">{items.filter((item) => item.group === 'primary').map(renderTool)}</ul>
-        <div className="nexus-nav-groups">
-          {groups.map((group) => {
-            const tools = items.filter((item) => item.group === group)
-            if (tools.length === 0) return null
-            const open = expanded === group
-            const panel = `${id}-${group}`
-            return (
-              <div key={group} className="nexus-nav-group">
-                <button type="button" className="nexus-nav-disclosure" aria-expanded={open} aria-controls={panel}
-                  data-current={activeGroup === group}
-                  onClick={() => setExpanded(open ? undefined : group)}>
-                  {t[group]}
-                </button>
-                <ul className="nexus-nav-sublist" id={panel} hidden={!open}>{tools.map(renderTool)}</ul>
-              </div>
-            )
-          })}
-        </div>
+      <div className="nexus-nav-groups" id={`${id}-tools`}>
+        {groups.map((group) => {
+          const tools = items.filter((item) => item.group === group)
+          if (tools.length === 0) return null
+          const open = expanded === group
+          const panel = `${id}-${group}`
+          return (
+            <div key={group} className="nexus-nav-group">
+              <button type="button" className="nexus-nav-disclosure" aria-expanded={open} aria-controls={panel}
+                data-current={activeGroup === group}
+                onClick={() => setExpanded(open ? undefined : group)}>
+                {t[group]}
+              </button>
+              <ul className="nexus-nav-sublist" id={panel} hidden={!open}>{tools.map(renderTool)}</ul>
+            </div>
+          )
+        })}
       </div>
     </nav>
   )

@@ -6,14 +6,16 @@ import AuthCard, { authFieldClass } from './AuthCard'
 import SignupEmailNotice from './SignupEmailNotice'
 import Turnstile, { turnstileEnabled } from './Turnstile'
 
-type AuthMode = 'sign-in' | 'sign-up' | 'forgot-password'
+type AuthMode = 'sign-in' | 'sign-up' | 'forgot-password' | 'resend-confirmation'
+
+const expiredConfirmationMessage = 'This confirmation link has expired. Request a fresh email below.'
 
 function authCallbackError() {
   if (typeof window === 'undefined') return null
   const search = new URLSearchParams(window.location.search)
   const hash = new URLSearchParams(window.location.hash.slice(1))
   const code = search.get('error_code') || hash.get('error_code') || search.get('error') || hash.get('error')
-  if (code === 'otp_expired') return 'This confirmation link has expired. Sign in to request a fresh link.'
+  if (code === 'otp_expired') return expiredConfirmationMessage
   if (code === 'access_denied') return 'Sign-in wasn’t completed. You can try again or continue with email.'
   if (code) return 'We couldn’t complete sign-in. Try again or continue with email.'
   return null
@@ -51,7 +53,9 @@ async function hasInvalidSignupDomain(domain: string) {
 export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [mode, setMode] = useState<AuthMode>('sign-in')
+  const [mode, setMode] = useState<AuthMode>(() =>
+    new URLSearchParams(window.location.search).get('mode') === 'forgot-password' ? 'forgot-password' : 'sign-in',
+  )
   const [confirmation, setConfirmation] = useState<{ email: string; recentlyRequested: boolean } | null>(null)
   const [error, setError] = useState(authCallbackError)
   const [emailError, setEmailError] = useState<string | null>(null)
@@ -85,7 +89,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
     setEmailError(null)
     setResetSent(false)
     setCaptchaToken(undefined)
-    if (next === 'sign-in' || next === 'forgot-password') setPassword('')
+    if (next !== 'sign-up') setPassword('')
     setMode(next)
   }
 
@@ -97,8 +101,9 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
     setLoading(true)
 
     try {
+      const address = email.trim()
       if (mode === 'forgot-password') {
-        const { error: resetError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(address, {
           redirectTo: `${window.location.origin}/?mode=reset-password`,
           captchaToken,
         })
@@ -107,7 +112,17 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
         return
       }
 
-      const address = email.trim()
+      if (mode === 'resend-confirmation') {
+        const { error: resendError } = await supabase.auth.resend({
+          type: 'signup',
+          email: address,
+          options: { emailRedirectTo: window.location.origin, captchaToken },
+        })
+        if (resendError) throw resendError
+        setConfirmation({ email: address, recentlyRequested: true })
+        return
+      }
+
       if (mode === 'sign-up') {
         const domain = signupEmailDomain(address)
         if (!domain) {
@@ -164,6 +179,9 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
     } catch (requestError) {
       if (isAuthError(requestError) && requestError.code === 'captcha_failed') {
         setError('The security check wasn’t accepted. Wait for it to refresh, then try again.')
+      } else if (isAuthError(requestError) && requestError.status === 429 &&
+        (mode === 'forgot-password' || mode === 'resend-confirmation')) {
+        setError('Too many email requests. Wait a minute and try again.')
       } else {
         setError(requestError instanceof Error ? requestError.message : 'Authentication request failed.')
       }
@@ -195,6 +213,8 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   const isSignIn = mode === 'sign-in'
   const isSignUp = mode === 'sign-up'
   const isForgotPassword = mode === 'forgot-password'
+  const isResendConfirmation = mode === 'resend-confirmation'
+  const isEmailLinkRequest = isForgotPassword || isResendConfirmation
   const canSubmit = !loading && !oauthLoading && (!turnstileEnabled || Boolean(captchaToken))
   const emailDomain = isSignUp ? signupEmailDomain(email.trim()) : null
   const suggestedDomain = emailDomain ? commonEmailDomainTypos[emailDomain] : undefined
@@ -216,10 +236,11 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
         <form onSubmit={handleSubmit} className="space-y-6">
           <header className="space-y-2">
             <h1 ref={isSignUp ? signupHeading : undefined} tabIndex={isSignUp ? -1 : undefined} className="nexus-auth-heading">
-              {isForgotPassword ? 'Reset your password' : isSignIn ? 'Welcome back' : 'Create your account'}
+              {isResendConfirmation ? 'Resend confirmation email' : isForgotPassword ? 'Reset your password' : isSignIn ? 'Welcome back' : 'Create your account'}
             </h1>
             {isSignUp && <p className="nexus-muted">Use an email address you can access. We’ll send you a link to confirm it.</p>}
             {isForgotPassword && <p className="nexus-muted">Enter your account email to get a reset link.</p>}
+            {isResendConfirmation && <p className="nexus-muted">Enter the email address you used to create your account.</p>}
           </header>
 
           <div className="space-y-4">
@@ -252,7 +273,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
               </p>}
             </div>
 
-            {!isForgotPassword && (
+            {!isEmailLinkRequest && (
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   <label htmlFor="login-password" className="block text-xs font-medium text-slate-300">Password</label>
@@ -285,9 +306,14 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
           </div>
 
           {error && (
-            <p role="alert" className="rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3.5 py-3 text-sm text-red-300">
-              {error}
-            </p>
+            <div className="space-y-2 rounded-xl border border-red-500/20 bg-red-500/[0.06] px-3.5 py-3 text-sm text-red-300">
+              <p role="alert">{error}</p>
+              {isSignIn && error === expiredConfirmationMessage && (
+                <button type="button" className="font-medium underline" onClick={() => changeMode('resend-confirmation')}>
+                  Resend confirmation email
+                </button>
+              )}
+            </div>
           )}
           <Turnstile key={mode} attempt={captchaAttempt} onToken={setCaptchaToken} />
 
@@ -299,15 +325,13 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
               >
                 {loading
                   ? 'Please wait...'
-                  : isForgotPassword
-                    ? 'Send reset link'
-                    : isSignIn
-                      ? 'Sign in'
-                      : 'Create account'}
+                  : isResendConfirmation ? 'Send confirmation email'
+                    : isForgotPassword ? 'Send reset link'
+                      : isSignIn ? 'Sign in' : 'Create account'}
               </button>
           </div>
           <div className="space-y-4">
-              {isForgotPassword && (
+              {isEmailLinkRequest && (
                 <button
                   type="button"
                   disabled={loading}
@@ -318,7 +342,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
                 </button>
               )}
 
-            {!isForgotPassword && githubEnabled && (
+            {!isEmailLinkRequest && githubEnabled && (
               <button type="button" disabled={loading || oauthLoading}
                 onClick={() => void handleGitHubSignIn()} className="nexus-auth-provider w-full">
                 <svg viewBox="0 0 24 24" className="h-5 w-5 fill-current" aria-hidden="true">
@@ -328,7 +352,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
               </button>
             )}
 
-            {!isForgotPassword && (
+            {!isEmailLinkRequest && (
               <p className="text-center text-sm text-slate-400">
                 {isSignIn ? "Don't have an account?" : 'Already have an account?'}{' '}
                 <button

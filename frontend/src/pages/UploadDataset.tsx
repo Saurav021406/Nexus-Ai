@@ -2048,14 +2048,14 @@ export default function UploadDataset({
   const needsEditing = canEdit ? undefined : 'readOnly'
   const tabs: WorkspaceTool[] = [
     { id: 'upload', group: 'primary' },
-    { id: 'history', group: 'primary' },
-    { id: 'profile', group: 'primary', disabled: needsDataset },
     { id: 'chat', group: 'primary', disabled: needsDataset },
+    { id: 'analysis', group: 'primary', disabled: needsEditing ?? needsTabular },
+    { id: 'history', group: 'dataTools' },
+    { id: 'profile', group: 'dataTools', disabled: needsDataset },
     { id: 'clean', group: 'dataTools', disabled: needsEditing ?? needsTabular },
     { id: 'eda', group: 'dataTools', disabled: needsTabular },
     { id: 'visualize', group: 'dataTools', disabled: needsTabular },
     { id: 'metrics', group: 'dataTools', disabled: needsTabular },
-    { id: 'analysis', group: 'analysisTools', disabled: needsEditing ?? needsTabular },
     { id: 'root-cause', group: 'analysisTools', disabled: needsTabular },
     { id: 'forecast', group: 'analysisTools', disabled: needsTabular },
     { id: 'automl', group: 'analysisTools', disabled: needsEditing ?? needsTabular },
