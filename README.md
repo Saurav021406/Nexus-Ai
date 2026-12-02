@@ -61,6 +61,16 @@ For a single HTTPS service, build the root `Dockerfile` with `VITE_SUPABASE_URL`
 
 In Cloudflare Turnstile, add the public hostname to the widget. In Supabase URL Configuration, use the stable deployment origin as the public Site URL and allow the app origin and its password reset URL ending in `/?mode=reset-password`. For a temporary phone preview, add its exact redirects to the allowlist and keep the regular Site URL.
 
+### Vercel frontend and GitHub
+
+Import this GitHub repository in Vercel with `frontend` as the Root Directory. The checked-in configuration runs the Vite production build and publishes `dist`. Host the FastAPI container separately to preserve uploads, ML dependencies, and the monitoring loop. Set `VITE_API_BASE_URL` to its HTTPS API address without a trailing slash, and add the exact Vercel app origin to the backend's `CORS_ORIGINS`. Set `VITE_PUBLIC_SITE_URL` to the stable Vercel or custom domain, then configure the current Supabase redirect allowlist and Turnstile hostname for that domain.
+
+### Clerk and Resend cutover
+
+- Keep the current Supabase login working while staging Clerk. Set each imported Clerk user's `external_id` to the existing Supabase user UUID. From `backend`, run `python -m scripts.verify_clerk_mapping` with the staging `CLERK_SECRET_KEY` in the shell environment. It reports missing or duplicate mappings, unknown external IDs, and mismatches in previously verified email addresses. The UUID owns datasets and storage objects, and the existing backend uses Supabase Auth for roles, deletion, and database connector credentials. Test ownership, role checks, revocation, account deletion, and MFA in staging before cutting over.
+- Enable Clerk's Turnstile-backed signup protection and verify enrollment and verification for workspace admins. On the current Supabase flow, activate `NEXUS_REQUIRE_ADMIN_MFA=true` on the backend after admins enroll their authenticators.
+- For Resend monitoring emails, verify a sending domain in Resend and set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in the backend environment. The backend uses Resend when both are set and uses the existing SMTP configuration otherwise. Resend requests use the alert ID as the idempotency key. For Clerk verification and recovery emails sent through Resend, verify Clerk's signed `email.created` webhook, make delivery idempotent, and verify both message flows before turning off Clerk delivery for those templates.
+
 ## 4. Verify the full chain
 
 1. On the login screen, click "Don't have an account? Sign up", enter any email/password (6+ chars), sign up.
@@ -105,7 +115,7 @@ Run `backend/monitoring_tables.sql` in the Supabase SQL Editor before deploying 
 ## Account and operating controls
 
 - Apply `supabase/migrations/20261129204618_app_reliability.sql` after the existing application tables are provisioned. The migration restricts direct client access to app-owned tables and the uploads bucket, adds cascading account ownership, and installs first-party diagnostics with an admin-only summary under **Usage**. Database connector projections are configured separately and continue to use their own RLS policies.
-- **Account settings** has a permanent delete action for the signed-in account. It requires typing `DELETE` and signing in within the previous 15 minutes. It removes the account’s uploaded files and current workspace rows. It leaves prior backups to the operator’s configured retention schedule.
+- **Account settings** has a permanent delete action for the signed-in account. It requires typing `DELETE` and verifying that the current session authenticated within the previous 15 minutes. It removes the account’s uploaded files and current workspace rows. It leaves prior backups to the operator’s configured retention schedule.
 - Signup and password reset use Supabase Auth’s email and request limits. The backend also limits domain checks, uploads, and analysis requests, and returns `429` with `Retry-After`. The backend limits apply per process. Use a shared limiter or gateway policy before scaling across several API workers.
 - The `/privacy` and `/terms` pages describe the current app behavior. Review the wording for your deployment, set `VITE_PRIVACY_CONTACT_EMAIL` to your public support inbox, and confirm applicable notice and retention requirements before opening the app to outside users. Unrecognized app paths render a 404 screen. Configure your production static host to serve the SPA on direct navigation to these routes.
 
@@ -120,6 +130,10 @@ pwsh -File backend/scripts/backup-database.ps1 -PgService nexus-backup -BackupDi
 ```
 
 The script lists the archive successfully before publishing it. Configure a recurring run in the runner’s scheduler and periodically restore into a disposable, isolated project to prove recovery works. Store a protected off-site copy and set a retention schedule. Export the Supabase Storage objects separately so the backed-up metadata can be paired with the uploaded files. Database archives do not contain the object bytes. Supabase’s project settings and OAuth or SMTP credentials also have their own configuration and recovery process.
+
+On Windows, `backend/scripts/backup-encrypted.ps1` supports an owner-restricted destination and a PostgreSQL credential protected with Windows DPAPI. It checks that `pg_restore` can read the complete archive before publishing an encrypted `.dump.dpapi` file and keeps the unencrypted archive in memory. Use `-VerifyArchive` with `-PgBin` to verify an encrypted file under the same Windows account. DPAPI backups require that account’s Windows encryption keys for recovery. Use a separately recoverable encrypted off-site backup for laptop-loss recovery.
+
+Run `python -m scripts.backup_storage --destination <protected-directory>` from `backend` with the backend environment configured to export the private `datasets` bucket on Windows. The script encrypts object data and the manifest with DPAPI, checks the object inventory before and after export, and verifies each object's size and SHA-256 hash before publishing the archive. Run `python -m scripts.backup_storage --verify <archive.zip>` under the same Windows account to check a saved archive.
 
 ## Workspace features
 
