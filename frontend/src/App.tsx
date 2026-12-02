@@ -210,7 +210,8 @@ function SessionApp({ account }: { account: boolean }) {
     return saved === 'hi' || saved === 'es' ? saved : 'en'
   })
   const [passwordRecovery, setPasswordRecovery] = useState(false)
-  const recoveryLanding = new URLSearchParams(window.location.search).get('mode') === 'reset-password'
+  const authMode = new URLSearchParams(window.location.search).get('mode')
+  const recoveryLanding = authMode === 'reset-password'
 
   useEffect(() => {
     window.localStorage.setItem('nexus-locale', locale)
@@ -248,7 +249,9 @@ function SessionApp({ account }: { account: boolean }) {
     setPasswordRecovery(false)
     window.history.replaceState(null, '', window.location.pathname)
   }} />
-  if (!session) return <ScreenBoundary area="auth"><Login onLoggedIn={() => {}} /></ScreenBoundary>
+  if (!session || authMode === 'forgot-password') return <ScreenBoundary area="auth">
+    <Login onLoggedIn={() => {}} signedIn={Boolean(session)} />
+  </ScreenBoundary>
   if (account) return <AccountSettings session={session} onDeleted={() => { setAccountDeleted(true); setSession(null) }} />
   if (needsProfileSetup(session.user)) return <CompleteProfile key={session.user.id} user={session.user} />
   return <ScreenBoundary area="workspace"><Workspace key={session.user.id} session={session} locale={locale} setLocale={setLocale} /></ScreenBoundary>

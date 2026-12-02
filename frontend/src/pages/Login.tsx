@@ -50,7 +50,7 @@ async function hasInvalidSignupDomain(domain: string) {
   }
 }
 
-export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
+export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: () => void; signedIn?: boolean }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [mode, setMode] = useState<AuthMode>(() =>
@@ -85,6 +85,17 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   }, [emailError, loading])
 
   function changeMode(next: AuthMode) {
+    if (signedIn && next === 'sign-in') {
+      window.location.assign('/')
+      return
+    }
+    if (next === 'sign-in') {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get('mode') === 'forgot-password') {
+        url.searchParams.delete('mode')
+        window.history.replaceState(window.history.state, '', url)
+      }
+    }
     setError(null)
     setEmailError(null)
     setResetSent(false)
@@ -215,6 +226,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
   const isForgotPassword = mode === 'forgot-password'
   const isResendConfirmation = mode === 'resend-confirmation'
   const isEmailLinkRequest = isForgotPassword || isResendConfirmation
+  const backLabel = signedIn ? 'Back to workspace' : 'Back to sign in'
   const canSubmit = !loading && !oauthLoading && (!turnstileEnabled || Boolean(captchaToken))
   const emailDomain = isSignUp ? signupEmailDomain(email.trim()) : null
   const suggestedDomain = emailDomain ? commonEmailDomainTypos[emailDomain] : undefined
@@ -230,7 +242,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
         <section className="space-y-5" aria-labelledby="reset-sent-heading">
           <h1 id="reset-sent-heading" className="nexus-auth-heading">Check your inbox</h1>
           <p role="status" className="nexus-muted">If an account exists for that email, a password reset link is on its way. Check your spam folder if it doesn’t arrive.</p>
-          <button type="button" className="nexus-primary w-full" onClick={() => changeMode('sign-in')}>Back to sign in</button>
+          <button type="button" className="nexus-primary w-full" onClick={() => changeMode('sign-in')}>{backLabel}</button>
         </section>
       ) : (
         <form onSubmit={handleSubmit} className="space-y-6">
@@ -338,7 +350,7 @@ export default function Login({ onLoggedIn }: { onLoggedIn: () => void }) {
                   onClick={() => changeMode('sign-in')}
                   className="w-full rounded-xl border border-slate-700/80 px-4 py-3 text-sm font-medium text-slate-300 transition hover:bg-white/[0.04] hover:text-white"
                 >
-                  Back to sign in
+                  {backLabel}
                 </button>
               )}
 
