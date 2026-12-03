@@ -107,6 +107,19 @@ async def get_versions(dataset_id: str, user=Depends(get_current_user)):
     return {"versions": [_version_response(v) for v in versions]}
 
 
+@router.get("/recent")
+def get_recent_versions(user=Depends(get_current_user)):
+    return report_versions.list_recent(user.id)
+
+
+@router.get("/versions/{report_id}")
+def get_saved_version(report_id: UUID, user=Depends(get_current_user)):
+    version = report_versions.get_version(str(report_id), user.id)
+    if not version:
+        raise HTTPException(404, "Report version not found.")
+    return _version_response(version)
+
+
 @router.post("/{report_id}/approve")
 async def approve_report(report_id: str, user=Depends(require_editor)):
     try:

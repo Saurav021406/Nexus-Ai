@@ -1,7 +1,7 @@
 import json
 import math
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from threading import Lock
 
 import pandas as pd
@@ -199,7 +199,7 @@ def process_upload(filename: str, raw_bytes: bytes, user_id: str, *, dataset_id:
 
 def store_dataset(
     filename: str, stored_filename: str, raw_bytes: bytes, analysis: dict, user_id: str,
-    *, dataset_id: str | None = None,
+    *, dataset_id: str | None = None, reuse_existing: bool = False,
 ) -> dict:
     if len(raw_bytes) > MAX_FILE_SIZE_MB * 1024 * 1024:
         raise HTTPException(413, "The prepared dataset exceeds the 100 MB storage limit.")
@@ -224,35 +224,38 @@ def store_dataset(
     content_type = content_type_map.get(ext, "application/octet-stream")
 
     try:
+        options = {"content-type": content_type}
+        if reuse_existing:
+            options["upsert"] = "true"
         supabase_admin.storage.from_(BUCKET_NAME).upload(
             storage_path,
             raw_bytes,
-            {"content-type": content_type},
+            options,
         )
     except Exception:
         raise HTTPException(status_code=500, detail="Could not store the uploaded file. Please try again.")
 
     try:
-        supabase_admin.table("datasets").insert(
-            {
-                "id": dataset_id,
-                "user_id": user_id,
-                "filename": filename,
-                "storage_path": storage_path,
-                # row_count/column_count stay meaningful for tabular data;
-                # documents get 0 here since the real detail lives in `analysis`
-                # (word_count, page_count, etc.) - kept for schema compatibility
-                # rather than adding new NOT NULL columns for one file kind.
-                "row_count": analysis.get("row_count", 0),
-                "column_count": analysis.get("column_count", 0),
-                "analysis": json.dumps(analysis),
-            }
-        ).execute()
+        table = supabase_admin.table("datasets")
+        record = {
+            "id": dataset_id,
+            "user_id": user_id,
+            "filename": filename,
+            "storage_path": storage_path,
+            "row_count": analysis.get("row_count", 0),
+            "column_count": analysis.get("column_count", 0),
+            "analysis": json.dumps(analysis),
+        }
+        if reuse_existing:
+            table.upsert(record, on_conflict="id", ignore_duplicates=True).execute()
+        else:
+            table.insert(record).execute()
     except Exception as error:
-        try:
-            supabase_admin.storage.from_(BUCKET_NAME).remove([storage_path])
-        except Exception:
-            pass
+        if not reuse_existing:
+            try:
+                supabase_admin.storage.from_(BUCKET_NAME).remove([storage_path])
+            except Exception:
+                pass
         raise HTTPException(502, "Could not save the dataset profile. Please try again.") from error
 
     chunks_ingested = analysis.get("chunks_ingested")
@@ -377,6 +380,43 @@ def get_dataset(dataset_id: str, user=Depends(get_current_user)):
         "filename": dataset["filename"],
         **analysis,
     }
+
+
+SAMPLE_FILENAME = "Nexus Sample Sales.csv"
+
+
+def sample_sales_frame() -> pd.DataFrame:
+    start = date(2026, 9, 1)
+    rows = []
+    for offset in range(60):
+        order_date = (start + timedelta(days=offset)).isoformat()
+        for region_index, region in enumerate(("North", "Central", "West")):
+            for channel, price in (("Online", 25), ("Retail", 20)):
+                baseline = 30 + region_index * 3 + (offset * 7 % 11)
+                units = baseline
+                if offset >= 30 and region == "West" and channel == "Online":
+                    units = baseline // 2
+                rows.append((order_date, region, channel, units, units * price))
+    return pd.DataFrame(rows, columns=["order_date", "region", "channel", "units", "revenue"])
+
+
+@router.post("/sample-sales", dependencies=[Depends(rate_limit("dataset_sample_sales", 10, 60))])
+def open_sample_sales(user=Depends(require_editor)):
+    dataset_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"nexus-ai/sample-sales/v1/{user.id}"))
+    try:
+        return get_dataset(dataset_id, user)
+    except HTTPException as error:
+        if error.status_code != 404:
+            raise
+
+    frame = sample_sales_frame()
+    analysis = profile_dataframe(frame)
+    analysis["date_mapping"] = inspect_date_column(frame, "order_date", "%Y-%m-%d")
+    store_dataset(
+        SAMPLE_FILENAME, SAMPLE_FILENAME, frame.to_csv(index=False).encode("utf-8"),
+        analysis, user.id, dataset_id=dataset_id, reuse_existing=True,
+    )
+    return get_dataset(dataset_id, user)
 
 
 class DateColumnChoice(BaseModel):

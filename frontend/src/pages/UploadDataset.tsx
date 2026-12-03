@@ -14,6 +14,8 @@ import CalculationEvidence, { type Calculation } from './CalculationEvidence'
 import CustomMetrics, { type SavedMetric } from './CustomMetrics'
 import QualityReview from './QualityReview'
 import WorkspaceNavigation, { type WorkspaceTool } from './WorkspaceNavigation'
+import WorkspaceHome, { sampleQuestions, type RecentReport } from './WorkspaceHome'
+import { apiFetch } from '../lib/api'
 import { labels, locales, type Locale, type WorkspaceRole } from '../lib/locale'
 import { speak, useVoice } from '../lib/useVoice'
 
@@ -483,7 +485,9 @@ interface VizGenerateResponse {
   interpreted: boolean
 }
 
-export type WorkspaceTab = 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics'
+export type WorkspaceTab = 'home' | 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics'
+
+const resumableTabs: WorkspaceTab[] = ['profile', 'chat', 'analysis', 'agent', 'visualize', 'root-cause', 'eda', 'forecast', 'automl', 'clean', 'metrics', 'recommendations']
 
 interface UploadDatasetProps {
   activeTab: WorkspaceTab
@@ -781,6 +785,9 @@ export default function UploadDataset({
   const [history, setHistory] = useState<HistoryItem[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [homeOpening, setHomeOpening] = useState<string | null>(null)
+  const [homeError, setHomeError] = useState('')
+  const lastTool = useRef<WorkspaceTab>('profile')
   const [usageStats, setUsageStats] = useState<UsageStats | null>(null)
   const [usageLoading, setUsageLoading] = useState(false)
   const [usageError, setUsageError] = useState<string | null>(null)
@@ -898,11 +905,15 @@ export default function UploadDataset({
   }
 
   useEffect(() => {
-    if (activeTab === 'history') {
+    if (activeTab === 'history' || activeTab === 'home') {
       loadHistory()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab])
+
+  useEffect(() => {
+    if (result && resumableTabs.includes(activeTab)) lastTool.current = activeTab
+  }, [activeTab, result])
 
   async function loadUsageStats() {
     setUsageLoading(true)
@@ -929,13 +940,49 @@ export default function UploadDataset({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab])
 
-  function loadImportedSource(data: AnalysisResult) {
+  function loadImportedSource(data: AnalysisResult, nextTab: WorkspaceTab = 'profile') {
     resetDownstreamState()
     setResult(data)
+    setQuestion('')
     setRootCauseDateColumn(
       data.date_mapping?.column ?? data.columns?.find((column) => column.dtype === 'datetime')?.name ?? '',
     )
-    onTabChange('profile')
+    onTabChange(nextTab)
+  }
+
+  async function openFromHome(id: string, report?: RecentReport) {
+    if (homeOpening) return
+    setHomeOpening(report?.id ?? id)
+    setHomeError('')
+    try {
+      if (id === 'sample') {
+        const data: AnalysisResult = await apiFetch('/datasets/sample-sales', { method: 'POST' })
+        if (data.dataset_id !== result?.dataset_id) loadImportedSource(data, 'chat')
+        else onTabChange('chat')
+        if (data.dataset_id !== result?.dataset_id || !question.trim()) setQuestion(sampleQuestions[locale])
+        return
+      }
+
+      const current = result?.dataset_id === id
+      const [data, savedReport] = await Promise.all([
+        current ? result : apiFetch(`/datasets/${id}`) as Promise<AnalysisResult>,
+        report ? apiFetch(`/report/versions/${report.id}`) as Promise<ReportContent> : null,
+      ])
+      const nextTab = report ? 'analysis' : current ? lastTool.current : 'profile'
+      if (!current && data) loadImportedSource(data, nextTab)
+      else onTabChange(nextTab)
+      if (savedReport) {
+        setReportContent(savedReport)
+        setReportError(null)
+        setReportEditingSummary(false)
+        setShowRejectForm(false)
+        setShowVersionHistory(false)
+      }
+    } catch (error) {
+      setHomeError((error as Error).message)
+    } finally {
+      setHomeOpening(null)
+    }
   }
 
   function openComparison(mode: 'dates' | 'groups') {
@@ -2047,6 +2094,7 @@ export default function UploadDataset({
   const needsTabular = result?.kind === 'document' ? 'datasetUnavailable' : needsDataset
   const needsEditing = canEdit ? undefined : 'readOnly'
   const tabs: WorkspaceTool[] = [
+    { id: 'home', group: 'primary' },
     { id: 'upload', group: 'primary' },
     { id: 'chat', group: 'primary', disabled: needsDataset },
     { id: 'analysis', group: 'primary', disabled: needsEditing ?? needsTabular },
@@ -2082,6 +2130,21 @@ export default function UploadDataset({
             {result && <strong>{result.filename}</strong>}
           </div>
         </header>
+
+        {activeTab === 'home' && <WorkspaceHome
+          locale={locale}
+          canEdit={canEdit}
+          activeDataset={result}
+          datasets={history}
+          datasetsLoading={historyLoading}
+          datasetsError={historyError}
+          opening={homeOpening}
+          actionError={homeError}
+          onImport={() => onTabChange('upload')}
+          onHistory={() => onTabChange('history')}
+          onRefreshDatasets={loadHistory}
+          onOpen={openFromHome}
+        />}
 
         {activeToolUnavailable && <div className="nexus-tool">
           <p className="nexus-page-note">{t.datasetUnavailable}</p>
@@ -2276,15 +2339,14 @@ export default function UploadDataset({
             {agentError && <ErrorBanner message={agentError} />}
             {agentResult?.error && <ErrorBanner message={agentResult.error} />}
 
-            {agentResult && !agentResult.error && (
-              <div className="space-y-4">
-                {/* Report Agent */}
+            {/* Report Agent */}
+            {(reportContent || (agentResult && !agentResult.error)) && (
                 <div className="rounded-xl border border-slate-800 bg-slate-900/40 p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-slate-100">Report Agent</p>
                       <p className="text-xs text-slate-400">
-                        Turn this analysis into a shareable PDF or Word report.
+                        Review and export your analysis as PDF, Word, or PowerPoint.
                       </p>
                     </div>
                     {!reportContent && (
@@ -2478,13 +2540,13 @@ export default function UploadDataset({
                               </p>
                             )}
                             <div className="flex flex-wrap gap-2">
-                              <button
+                              {agentResult && !agentResult.error && <button
                                 onClick={handleGenerateReport}
                                 disabled={reportGenerating || reportActionLoading !== null}
                                 className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 {reportGenerating ? 'Regenerating…' : 'Regenerate report'}
-                              </button>
+                              </button>}
                               <button
                                 onClick={handleResubmitReport}
                                 disabled={reportActionLoading !== null}
@@ -2574,7 +2636,10 @@ export default function UploadDataset({
                     </div>
                   )}
                 </div>
+            )}
 
+            {agentResult && !agentResult.error && (
+              <div className="space-y-4">
                 {/* Key AI recommendation callout */}
                 {agentResult.recommendation && (
                   <div className="rounded-xl border border-cyan-800/60 bg-cyan-950/20 p-4">

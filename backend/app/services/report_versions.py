@@ -92,3 +92,15 @@ def list_versions(dataset_id: str, user_id: str) -> list[dict[str, Any]]:
         .execute()
     )
     return result.data or []
+
+
+def list_recent(user_id: str) -> list[dict[str, Any]]:
+    result = (
+        supabase_admin.table(TABLE)
+        .select("id,dataset_id,version_number,approval_status,created_at,filename:content->>filename")
+        .eq("user_id", user_id)
+        .order("created_at", desc=True)
+        .limit(4)
+        .execute()
+    )
+    return result.data or []

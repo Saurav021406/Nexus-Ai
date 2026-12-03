@@ -29,7 +29,7 @@ function Workspace({ session, locale, setLocale }: {
 }) {
   const t = labels[locale]
   const [role, setRole] = useState<WorkspaceRole | null>(null)
-  const [tab, setTab] = useState<WorkspaceTab>('upload')
+  const [tab, setTab] = useState<WorkspaceTab>('home')
   const [alerts, setAlerts] = useState<Alert[]>([])
   const [recent, setRecent] = useState<Alert | null>(null)
   const [error, setError] = useState('')
@@ -64,7 +64,7 @@ function Workspace({ session, locale, setLocale }: {
   useEffect(() => {
     if ((role !== 'admin' && tab === 'team') ||
       (role === 'viewer' && ['analysis', 'agent', 'automl', 'clean', 'presentations'].includes(tab))) {
-      setTab('upload')
+      setTab('home')
     }
   }, [role, tab])
 
@@ -150,7 +150,7 @@ function Workspace({ session, locale, setLocale }: {
     <div className="nexus-workspace">
       <header className="nexus-topbar">
         <div className="nexus-topbar-inner">
-          <button type="button" className="nexus-brand" onClick={() => setTab('upload')}>
+          <button type="button" className="nexus-brand" onClick={() => setTab('home')}>
             <NexusMark />
             <span>Nexus AI<small>{t.workspace}</small></span>
           </button>
