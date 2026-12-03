@@ -2,12 +2,6 @@ import { useEffect, useState } from 'react'
 import { apiFetch } from '../lib/api'
 import { labels, locales, type Locale } from '../lib/locale'
 
-export const sampleQuestions: Record<Locale, string> = {
-  en: 'Compare September and October revenue. Which region and sales channel contributed most to the change?',
-  hi: 'सितंबर और अक्टूबर के राजस्व की तुलना करें। किस क्षेत्र और बिक्री चैनल का बदलाव में सबसे ज़्यादा योगदान था?',
-  es: 'Compara los ingresos de septiembre y octubre. ¿Qué región y canal de ventas contribuyeron más al cambio?',
-}
-
 const copy = {
   en: {
     title: 'Start an analysis', intro: 'Import a file to ask questions, build charts, and create a report.',
