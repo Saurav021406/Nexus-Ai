@@ -200,8 +200,8 @@ def analyze_root_cause(
         date_column=date_column,
         aggregation=aggregation,
         direction=direction,
-        period_before={"start": str(min_date.date()), "end": str((midpoint).date()), "n_rows": len(before_df)},
-        period_after={"start": str((midpoint).date()), "end": str(max_date.date()), "n_rows": len(after_df)},
+        period_before={"start": str(min_date.date()), "end": str(before_df[date_column].max().date()), "n_rows": len(before_df)},
+        period_after={"start": str(after_df[date_column].min().date()), "end": str(max_date.date()), "n_rows": len(after_df)},
         overall_before=round(overall_before, 4),
         overall_after=round(overall_after, 4),
         overall_change=round(overall_change, 4),
@@ -210,6 +210,23 @@ def analyze_root_cause(
         top_contributors=top_contributors,
         warnings=warnings,
     )
+
+
+def summarize_root_cause(result: RootCauseResult) -> dict:
+    movement = "did not change"
+    if result.overall_change:
+        verb = "increased" if result.overall_change > 0 else "decreased"
+        movement = f"{verb} by {abs(result.overall_change):,}"
+    sign = -1 if result.direction == "decrease" else 1
+    contributors = [segment for segment in result.top_contributors if segment.delta * sign > 0]
+    return {
+        "summary": f"{result.metric_column} {movement}, from {result.overall_before:,} to {result.overall_after:,}.",
+        "key_metrics": [
+            f"{segment.segment_column} · {segment.segment_value}: {segment.delta:+,}"
+            for segment in contributors[:4]
+        ],
+        "recommendation": "",
+    }
 
 
 def explain_root_cause(result: RootCauseResult) -> dict:

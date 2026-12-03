@@ -961,7 +961,7 @@ export default function UploadDataset({
         else onTabChange('root-cause')
         const comparison = {
           metricColumn: 'revenue', dateColumn: 'order_date', aggregation: 'sum',
-          direction: 'decrease', segmentColumns: ['region', 'channel'],
+          direction: 'decrease', segmentColumns: ['region', 'channel'], includeNarrative: false,
         } as const
         setRootCauseMode('dates')
         setRootCauseMetricColumn(comparison.metricColumn)
@@ -1649,10 +1649,11 @@ export default function UploadDataset({
   async function handleRunRootCause(
     source = result,
     {
-      metricColumn, dateColumn, aggregation, direction, segmentColumns,
+      metricColumn, dateColumn, aggregation, direction, segmentColumns, includeNarrative = true,
     }: {
       metricColumn: string; dateColumn: string; aggregation: 'sum' | 'mean'
       direction: 'decrease' | 'increase'; segmentColumns: readonly string[]
+      includeNarrative?: boolean
     } = {
       metricColumn: rootCauseMetricColumn, dateColumn: rootCauseDateColumn,
       aggregation: rootCauseAggregation, direction: rootCauseDirection,
@@ -1681,6 +1682,7 @@ export default function UploadDataset({
           aggregation,
           direction,
           segment_columns: segments.length ? segments : null,
+          include_narrative: includeNarrative,
         }),
       })
       if (!response.ok) {
