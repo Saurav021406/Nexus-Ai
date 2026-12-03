@@ -94,7 +94,6 @@ class RootCauseRequest(BaseModel):
     aggregation: str = "sum"  # "sum" | "mean"
     direction: str = "decrease"  # "decrease" | "increase"
     segment_columns: list[str] | None = None  # None = auto-detect
-    include_narrative: bool = True
 
 
 @router.post("/analyze")
@@ -115,16 +114,15 @@ async def analyze_root_cause(payload: RootCauseRequest, user=Depends(get_current
             raise HTTPException(status_code=400, detail=str(e))
 
         business_summary = root_cause.summarize_root_cause(result)
-        if payload.include_narrative:
-            try:
-                narrative = root_cause.explain_root_cause(result)
-                if isinstance(narrative, dict):
-                    for name, value in business_summary.items():
-                        candidate = narrative.get(name)
-                        if isinstance(candidate, type(value)):
-                            business_summary[name] = candidate
-            except (RuntimeError, ValueError):
-                pass
+        try:
+            narrative = root_cause.explain_root_cause(result)
+            if isinstance(narrative, dict):
+                for name, value in business_summary.items():
+                    candidate = narrative.get(name)
+                    if isinstance(candidate, type(value)):
+                        business_summary[name] = candidate
+        except (RuntimeError, ValueError):
+            pass
 
         return {
             "metric_column": result.metric_column,

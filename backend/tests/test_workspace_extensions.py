@@ -39,7 +39,6 @@ def test_viewer_cannot_upload_import_or_manage_team():
     client = TestClient(app)
     assert client.post("/datasets/upload", files={"file": ("data.csv", b"a\n1")}).status_code == 403
     assert client.post("/datasets/upload/signed", json={"filename": "data.csv", "size_bytes": 5}).status_code == 403
-    assert client.post("/datasets/sample-sales").status_code == 403
     assert client.post("/connectors/database/import", json={"source": "kpis"}).status_code == 403
     assert client.get("/team/users").status_code == 403
 
@@ -75,51 +74,6 @@ def test_signed_import_is_owned_and_a_completed_request_can_be_retried(monkeypat
     storage.remove.assert_called_once_with([intent["path"]])
     assert client.post("/datasets/upload/complete", json=complete).json()["dataset_id"] == intent["upload_id"]
     storage.download.assert_called_once()
-
-
-def test_sales_sample_is_private_reusable_and_contains_a_revenue_drop(monkeypatch):
-    app = FastAPI()
-    app.include_router(upload.router)
-    user = SimpleNamespace(id="sample-owner", app_metadata={"nexus_role": "analyst"})
-    app.dependency_overrides[get_current_user] = lambda: user
-    supabase = MagicMock()
-    table = supabase.table.return_value
-    dataset_query = table.select.return_value.eq.return_value.eq.return_value.single.return_value
-    records = {}
-
-    def read_record():
-        dataset_id = table.select.return_value.eq.call_args.args[1]
-        owner_id = table.select.return_value.eq.return_value.eq.call_args.args[1]
-        return SimpleNamespace(data=records.get((owner_id, dataset_id)))
-
-    def save_record(record, **_):
-        records.setdefault((record["user_id"], record["id"]), record)
-        return MagicMock()
-
-    dataset_query.execute.side_effect = read_record
-    table.upsert.side_effect = save_record
-    monkeypatch.setattr(upload, "supabase_admin", supabase)
-    client = TestClient(app)
-    first = client.post("/datasets/sample-sales")
-    assert first.status_code == 200
-    assert first.json()["row_count"] == 360
-    assert first.json()["date_mapping"]["distinct_dates"] == 60
-    assert client.post("/datasets/sample-sales").json() == first.json()
-    table.upsert.assert_called_once()
-
-    storage_path, raw, options = supabase.storage.from_.return_value.upload.call_args.args
-    assert storage_path.startswith(f"{user.id}/{first.json()['dataset_id']}_")
-    assert options["upsert"] == "true"
-    frame = read_tabular(upload.SAMPLE_FILENAME, raw)
-    frame["month"] = frame["order_date"].astype(str).str[:7]
-    totals = frame.groupby(["region", "channel", "month"])["revenue"].sum().unstack()
-    change = totals["2026-10"] - totals["2026-09"]
-    assert change.idxmin() == ("West", "Online")
-    assert change.sum() < 0
-
-    user.id = "different-sample-owner"
-    assert client.get(f"/datasets/{first.json()['dataset_id']}").status_code == 404
-    assert client.post("/datasets/sample-sales").json()["dataset_id"] != first.json()["dataset_id"]
 
 
 def test_database_snapshot_uses_owner_token_and_explicit_columns(monkeypatch):

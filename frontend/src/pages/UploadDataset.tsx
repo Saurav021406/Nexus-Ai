@@ -955,24 +955,6 @@ export default function UploadDataset({
     setHomeOpening(report?.id ?? id)
     setHomeError('')
     try {
-      if (id === 'sample') {
-        const data: AnalysisResult = await apiFetch('/datasets/sample-sales', { method: 'POST' })
-        if (data.dataset_id !== result?.dataset_id) loadImportedSource(data, 'root-cause')
-        else onTabChange('root-cause')
-        const comparison = {
-          metricColumn: 'revenue', dateColumn: 'order_date', aggregation: 'sum',
-          direction: 'decrease', segmentColumns: ['region', 'channel'], includeNarrative: false,
-        } as const
-        setRootCauseMode('dates')
-        setRootCauseMetricColumn(comparison.metricColumn)
-        setRootCauseDateColumn(comparison.dateColumn)
-        setRootCauseAggregation(comparison.aggregation)
-        setRootCauseDirection(comparison.direction)
-        setRootCauseSegmentColumns([...comparison.segmentColumns])
-        void handleRunRootCause(data, comparison)
-        return
-      }
-
       const current = result?.dataset_id === id
       const [data, savedReport] = await Promise.all([
         current ? result : apiFetch(`/datasets/${id}`) as Promise<AnalysisResult>,
@@ -1646,27 +1628,16 @@ export default function UploadDataset({
     }
   }
 
-  async function handleRunRootCause(
-    source = result,
-    {
-      metricColumn, dateColumn, aggregation, direction, segmentColumns, includeNarrative = true,
-    }: {
-      metricColumn: string; dateColumn: string; aggregation: 'sum' | 'mean'
-      direction: 'decrease' | 'increase'; segmentColumns: readonly string[]
-      includeNarrative?: boolean
-    } = {
-      metricColumn: rootCauseMetricColumn, dateColumn: rootCauseDateColumn,
-      aggregation: rootCauseAggregation, direction: rootCauseDirection,
-      segmentColumns: rootCauseSegmentColumns,
-    },
-  ) {
-    if (!source || !metricColumn || !dateColumn || rootCauseRequest.current) return
+  async function handleRunRootCause() {
+    if (!result || !rootCauseMetricColumn || !rootCauseDateColumn || rootCauseRequest.current) return
     const controller = new AbortController()
     rootCauseRequest.current = controller
     setRootCauseRunning(true)
     setRootCauseError(null)
     setRootCauseResult(null)
-    const segments = segmentColumns.filter((column) => column !== dateColumn && column !== metricColumn)
+    const segments = rootCauseSegmentColumns.filter((column) =>
+      column !== rootCauseDateColumn && column !== rootCauseMetricColumn,
+    )
 
     try {
       const headers = await authHeader()
@@ -1675,14 +1646,13 @@ export default function UploadDataset({
         signal: controller.signal,
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          dataset_id: source.dataset_id,
-          metric_column: metricColumn,
-          date_column: dateColumn,
-          date_format: source.date_mapping?.column === dateColumn ? source.date_mapping.format : undefined,
-          aggregation,
-          direction,
+          dataset_id: result.dataset_id,
+          metric_column: rootCauseMetricColumn,
+          date_column: rootCauseDateColumn,
+          date_format: result.date_mapping?.column === rootCauseDateColumn ? result.date_mapping.format : undefined,
+          aggregation: rootCauseAggregation,
+          direction: rootCauseDirection,
           segment_columns: segments.length ? segments : null,
-          include_narrative: includeNarrative,
         }),
       })
       if (!response.ok) {

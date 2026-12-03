@@ -3,7 +3,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.routers.root_cause as root_cause_router
-from app.routers.upload import sample_sales_frame
 from app.main import app
 
 
@@ -50,32 +49,28 @@ def test_analyze_endpoint_finds_the_real_driver(monkeypatch):
     assert body["business_summary"]["summary"] == "s"
 
 
-@pytest.mark.parametrize("include_narrative", [False, True])
-def test_sales_demo_returns_exact_numbers_without_a_working_model(monkeypatch, include_narrative):
-    calls = []
-
+def test_comparison_returns_exact_numbers_without_a_working_model(monkeypatch):
     def unavailable(_result):
-        calls.append(True)
         raise RuntimeError("Model providers are unavailable")
 
-    monkeypatch.setattr(root_cause_router, "get_dataset_dataframe", lambda *_: sample_sales_frame())
+    frame = _build_revenue_drop_dataset()
+    frame["date"] = frame["date"].dt.strftime("%Y-%m-%d")
+    monkeypatch.setattr(root_cause_router, "get_dataset_dataframe", lambda *_: frame)
     monkeypatch.setattr(root_cause_router.root_cause, "explain_root_cause", unavailable)
     response = TestClient(app).post("/root-cause/analyze", json={
-        "dataset_id": "sample",
+        "dataset_id": "isolated-test",
         "metric_column": "revenue",
-        "date_column": "order_date",
+        "date_column": "date",
         "date_format": "%Y-%m-%d",
-        "segment_columns": ["region", "channel"],
-        "include_narrative": include_narrative,
+        "segment_columns": ["region"],
     })
     assert response.status_code == 200
     body = response.json()
-    assert body["period_before"]["end"] == "2026-09-30"
-    assert body["period_after"]["start"] == "2026-10-01"
-    assert body["overall_change"] < 0
-    assert {segment["segment_value"] for segment in body["top_contributors"][:2]} == {"West", "Online"}
+    assert body["period_before"]["end"] == "2026-01-30"
+    assert body["period_after"]["start"] == "2026-01-31"
+    assert body["overall_change"] == -24000
+    assert body["top_contributors"][0]["segment_value"] == "West"
     assert "decreased" in body["business_summary"]["summary"]
-    assert len(calls) == int(include_narrative)
 
 
 def test_analyze_endpoint_returns_400_for_unknown_metric_column(monkeypatch):
