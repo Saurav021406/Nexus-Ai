@@ -4,10 +4,11 @@ import Turnstile, { turnstileEnabled } from './Turnstile'
 
 const resendDelayMs = 60_000
 
-export default function SignupEmailNotice({ email, recentlyRequested, onEdit, onSignIn }: {
+export default function SignupEmailNotice({ email, recentlyRequested, onEdit, onResetPassword, onSignIn }: {
   email: string
   recentlyRequested: boolean
   onEdit: () => void
+  onResetPassword: () => void
   onSignIn: () => void
 }) {
   const [availableAt, setAvailableAt] = useState(() => recentlyRequested ? Date.now() + resendDelayMs : 0)
@@ -70,10 +71,10 @@ export default function SignupEmailNotice({ email, recentlyRequested, onEdit, on
           Check your inbox
         </h2>
         <p className="break-words text-sm leading-6 text-slate-300">
-          Look for a welcome email at <strong className="font-semibold text-white">{email}</strong>.
-          Use the confirmation link in that email to finish creating your Nexus AI account.
+          If this address needs verification, a welcome email with a confirmation link will be sent to{' '}
+          <strong className="font-semibold text-white">{email}</strong>.
         </p>
-        <p className="nexus-muted">If you don’t see it, check spam or request a fresh email.</p>
+        <p className="nexus-muted">Check your spam folder for the email. Already have an account? Sign in or reset your password below.</p>
       </div>
       {notice && <p className="nexus-muted" role="status">{notice}</p>}
       {error && <p className="nexus-warning" role="alert">{error}</p>}
@@ -88,6 +89,9 @@ export default function SignupEmailNotice({ email, recentlyRequested, onEdit, on
         </button>
         <button type="button" className="font-medium text-emerald-200 hover:underline" disabled={resending} onClick={onSignIn}>
           Back to sign in
+        </button>
+        <button type="button" className="font-medium text-emerald-200 hover:underline" disabled={resending} onClick={onResetPassword}>
+          Forgot password?
         </button>
       </div>
     </section>

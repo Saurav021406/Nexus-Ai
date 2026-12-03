@@ -237,6 +237,7 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
       {confirmation ? (
         <SignupEmailNotice email={confirmation.email} recentlyRequested={confirmation.recentlyRequested}
           onEdit={() => { setConfirmation(null); setEmailError(null) }}
+          onResetPassword={() => { setConfirmation(null); changeMode('forgot-password') }}
           onSignIn={() => { setConfirmation(null); changeMode('sign-in') }} />
       ) : resetSent ? (
         <section className="space-y-5" aria-labelledby="reset-sent-heading">
