@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Factor } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabaseClient'
 import AuthCard, { authFieldClass } from './AuthCard'
@@ -87,6 +87,11 @@ export function AuthenticatorSettings() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    if (window.location.hash === '#two-factor') heading.current?.focus()
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -132,9 +137,9 @@ export function AuthenticatorSettings() {
     }
   }
 
-  return <section className="space-y-3 rounded-xl border border-white/15 p-5">
-    <h2 className="text-lg font-semibold text-white">Two-factor authentication</h2>
-    <p>Use an authenticator app to protect your sign-in. Add a backup authenticator before replacing your primary device.</p>
+  return <section className="space-y-3 rounded-xl border border-white/15 p-5" aria-labelledby="two-factor">
+    <h2 id="two-factor" tabIndex={-1} ref={heading} className="text-lg font-semibold text-white">Two-factor authentication</h2>
+    <p>Once enabled, you’ll enter a six-digit code from your authenticator app after signing in. Add a backup authenticator before replacing your primary device.</p>
     {factors === null && !error && <p role="status">Loading authenticators…</p>}
     {error && <p role="alert" className="nexus-warning">{error}{' '}
       {factors === null && <button type="button" className="underline" onClick={() => { setError(''); setRefresh(value => value + 1) }}>Retry</button>}

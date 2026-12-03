@@ -74,6 +74,7 @@ export default function SignupEmailNotice({ email, recentlyRequested, onEdit, on
           If this address needs verification, a welcome email with a confirmation link will be sent to{' '}
           <strong className="font-semibold text-white">{email}</strong>.
         </p>
+        <p className="nexus-muted">Verify your email to open your workspace.</p>
         <p className="nexus-muted">Check your spam folder for the email. Already have an account? Sign in or reset your password below.</p>
       </div>
       {notice && <p className="nexus-muted" role="status">{notice}</p>}

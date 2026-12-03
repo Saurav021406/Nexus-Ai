@@ -27,6 +27,8 @@ export default function CompleteProfile({ user }: { user: User }) {
   async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
+    const submitter = (event.nativeEvent as SubmitEvent).submitter
+    const setupAuthenticator = submitter?.getAttribute('value') === 'setup-authenticator'
     const name = fullName.trim()
     if (!name) {
       setError('Enter your name to continue.')
@@ -41,6 +43,7 @@ export default function CompleteProfile({ user }: { user: User }) {
         profile_completed: true,
       } })
       if (saveError) throw saveError
+      if (setupAuthenticator) window.location.assign('/account#two-factor')
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'We couldn’t save your profile. Please try again.')
     } finally {
@@ -87,6 +90,9 @@ export default function CompleteProfile({ user }: { user: User }) {
         {error && <p role="alert" className="nexus-warning">{error}</p>}
         <div className="space-y-3 text-center">
           <button type="submit" className="nexus-primary w-full" disabled={saving}>{saving ? 'Please wait…' : 'Continue to workspace'}</button>
+          <button type="submit" value="setup-authenticator" className="nexus-utility w-full" disabled={saving}>
+            Save profile and set up 2FA
+          </button>
           <button type="button" onClick={() => void signOut()} disabled={saving} className="text-sm font-medium text-emerald-200 hover:underline disabled:opacity-50">Sign out</button>
         </div>
       </form>
