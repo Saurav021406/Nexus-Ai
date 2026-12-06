@@ -271,36 +271,6 @@
   .nexus-dataset { min-width: 0; text-align: end; color: var(--nexus-muted); font-size: 0.8125rem; }
   .nexus-dataset strong { display: block; max-width: clamp(9rem, 35vw, 23rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d2e7e1; font-size: 0.875rem; }
   .nexus-page-note { max-width: 68ch; color: var(--nexus-muted); font-size: 1rem; line-height: 1.55; }
-  .nexus-home, .nexus-home-recent { display: grid; gap: 0.9rem; }
-  .nexus-home { padding-top: 1.1rem; }
-  .nexus-home-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .nexus-home-recent > :only-child { grid-column: 1 / -1; }
-  .nexus-home-card {
-    display: grid;
-    align-content: start;
-    gap: 0.65rem;
-    min-width: 0;
-    padding: clamp(0.9rem, 2.5vw, 1.55rem);
-    border: 1px solid var(--nexus-edge);
-    border-radius: 0.85rem;
-    background: #102022;
-  }
-  .nexus-home-card h2 { font-size: 1.05rem; font-weight: 700; line-height: 1.25; }
-  .nexus-home-card p:not(.nexus-warning) { color: var(--nexus-muted); line-height: 1.55; }
-  .nexus-home-hero { background: linear-gradient(130deg, #17352e, #112527 80%); }
-  .nexus-home-hero h2 { font-size: clamp(1.65rem, 3.5vw, 2.55rem); letter-spacing: -0.035em; }
-  .nexus-home-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.5rem; }
-  .nexus-home-resume { display: grid; gap: 0.1rem; min-width: 0; text-align: start; }
-  .nexus-home-resume strong, .nexus-home-list strong { overflow-wrap: anywhere; }
-  .nexus-home-heading, .nexus-home-list li { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; }
-  .nexus-home-heading { min-height: 2.5rem; flex-wrap: wrap; }
-  .nexus-home-list li { padding-block: 0.7rem; border-top: 1px solid var(--nexus-edge); }
-  .nexus-home-list li > div { display: grid; gap: 0.15rem; min-width: 0; font-size: 0.875rem; }
-  .nexus-home-list li time, .nexus-home-list li span { color: var(--nexus-muted); font-size: 0.8rem; }
-  .nexus-home-list li button { flex-shrink: 0; }
-  @media (max-width: 760px) {
-    .nexus-home-recent { grid-template-columns: minmax(0, 1fr); }
-  }
   .nexus-import, .nexus-team-list { display: grid; gap: 1rem; }
   .nexus-dropzone {
     display: grid;

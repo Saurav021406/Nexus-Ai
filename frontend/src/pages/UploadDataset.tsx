@@ -2115,12 +2115,12 @@ export default function UploadDataset({
     <section className="nexus-layout">
       <WorkspaceNavigation items={tabs} active={activeTab} locale={locale} onSelect={onTabChange} />
       <div className="nexus-content">
-        <header className="nexus-content-heading">
+        <header className="nexus-content-heading" data-home={activeTab === 'home'}>
           <h1 id="workspace-title" tabIndex={-1}>{t[activeTab]}</h1>
-          <div className="nexus-dataset" title={result?.filename}>
+          {(activeTab !== 'home' || result) && <div className="nexus-dataset" title={result?.filename}>
             <span>{result ? t.activeDataset : t.noDataset}</span>
             {result && <strong>{result.filename}</strong>}
-          </div>
+          </div>}
         </header>
 
         {activeTab === 'home' && <WorkspaceHome

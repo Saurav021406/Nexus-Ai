@@ -7,6 +7,8 @@ import Login from './pages/Login'
 import CompleteProfile, { needsProfileSetup } from './pages/CompleteProfile'
 import ResetPassword from './pages/ResetPassword'
 import type { WorkspaceTab } from './pages/UploadDataset'
+import WorkspaceIcon from './pages/WorkspaceIcon'
+import './workspace.css'
 import AccountSettings from './pages/AccountSettings'
 import { AuthenticatorChallenge } from './pages/Authenticator'
 import PublicPage, { PolicyLinks, supportEmail } from './pages/PublicPage'
@@ -147,7 +149,7 @@ function Workspace({ session, locale, setLocale }: {
   }
 
   return (
-    <div className="nexus-workspace">
+    <div className="nexus-workspace nexus-app">
       <header className="nexus-topbar">
         <div className="nexus-topbar-inner">
           <button type="button" className="nexus-brand" onClick={() => setTab('home')}>
@@ -161,15 +163,18 @@ function Workspace({ session, locale, setLocale }: {
                 {Object.entries(locales).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
               </select>
             </label>
-            <button className="nexus-utility" type="button" onClick={openAlerts}>
-              {t.alerts}{unread > 0 && <span className="nexus-unread">{unread}</span>}
+            <button className="nexus-utility nexus-top-action" type="button" onClick={openAlerts}
+              aria-label={unread ? `${t.alerts} (${unread})` : t.alerts}>
+              <WorkspaceIcon name="alerts" /><span className="nexus-top-action-label">{t.alerts}</span>
+              {unread > 0 && <span className="nexus-unread">{unread}</span>}
             </button>
             <a className="nexus-account" href="/account" aria-label="Account settings" title={session.user.email}>
-              <span className="nexus-avatar">{displayName.charAt(0).toUpperCase()}</span>
-              <span className="nexus-account-info"><span>{displayName}</span>{role && <small>{t[role]}</small>}</span>
+              <span className="nexus-avatar" aria-hidden="true">{displayName.charAt(0).toUpperCase()}</span>
             </a>
-            <a className="nexus-utility nexus-account-mobile" href="/account">Account</a>
-            <button className="nexus-utility" type="button" disabled={signingOut} onClick={() => void signOut()}>{signingOut ? t.load : t.signOut}</button>
+            <button className="nexus-utility nexus-top-action nexus-signout" type="button" aria-label={signingOut ? t.load : t.signOut}
+              disabled={signingOut} onClick={() => void signOut()}>
+              <WorkspaceIcon name="logout" /><span className="nexus-top-action-label">{signingOut ? t.load : t.signOut}</span>
+            </button>
           </div>
         </div>
       </header>
@@ -185,7 +190,7 @@ function Workspace({ session, locale, setLocale }: {
           <span>{t.newAlert}</span><strong>{recent.rule_name}</strong><span>{recent.message}</span>
         </button>}
       </main>
-      <div className="nexus-main pb-6"><PolicyLinks /></div>
+      <div className="nexus-main nexus-workspace-footer"><PolicyLinks /></div>
     </div>
   )
 }

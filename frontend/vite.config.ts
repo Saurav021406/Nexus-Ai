@@ -7,6 +7,6 @@ export default defineConfig({
     port: 5173,
   },
   optimizeDeps: {
-    include: ['react-plotly.js', 'plotly.js-dist-min'],
+    include: ['react-plotly.js/factory', 'plotly.js-cartesian-dist-min'],
   },
 })

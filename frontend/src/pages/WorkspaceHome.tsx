@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from '../lib/api'
 import { labels, locales, type Locale } from '../lib/locale'
+import WorkspaceIcon from './WorkspaceIcon'
 
 const copy = {
   en: {
     title: 'Start an analysis', intro: 'Import a file to ask questions, build charts, and create a report.',
     resume: 'Continue with', recent: 'Recent datasets', reports: 'Saved reports', all: 'View history',
     noDatasets: 'Your imported datasets will appear here.', noReports: 'Reports will appear here once you generate them.',
+    emptyDatasets: 'No datasets yet', emptyReports: 'No reports yet',
     open: 'Open', opening: 'Opening…', retry: 'Retry', loading: 'Loading…', version: 'Version',
     pending: 'Pending review', approved: 'Approved', rejected: 'Rejected',
   },
@@ -14,6 +16,7 @@ const copy = {
     title: 'विश्लेषण शुरू करें', intro: 'सवाल पूछने, चार्ट बनाने और रिपोर्ट तैयार करने के लिए फ़ाइल इम्पोर्ट करें।',
     resume: 'इस डेटा पर जारी रखें', recent: 'हाल के डेटासेट', reports: 'सेव की गई रिपोर्ट', all: 'इतिहास देखें',
     noDatasets: 'इम्पोर्ट किए गए डेटासेट यहाँ दिखेंगे।', noReports: 'रिपोर्ट बनाने के बाद वे यहाँ दिखेंगी।',
+    emptyDatasets: 'अभी कोई डेटासेट नहीं है', emptyReports: 'अभी कोई रिपोर्ट नहीं है',
     open: 'खोलें', opening: 'खोल रहे हैं…', retry: 'फिर कोशिश करें', loading: 'लोड हो रहा है…', version: 'संस्करण',
     pending: 'समीक्षा बाकी है', approved: 'स्वीकृत', rejected: 'अस्वीकृत',
   },
@@ -21,6 +24,7 @@ const copy = {
     title: 'Empieza un análisis', intro: 'Importa un archivo para hacer preguntas, crear gráficos y generar un informe.',
     resume: 'Continuar con', recent: 'Datos recientes', reports: 'Informes guardados', all: 'Ver historial',
     noDatasets: 'Tus datos importados aparecerán aquí.', noReports: 'Tus informes aparecerán aquí cuando los generes.',
+    emptyDatasets: 'Aún no hay datos', emptyReports: 'Aún no hay informes',
     open: 'Abrir', opening: 'Abriendo…', retry: 'Reintentar', loading: 'Cargando…', version: 'Versión',
     pending: 'Pendiente de revisión', approved: 'Aprobado', rejected: 'Rechazado',
   },
@@ -81,18 +85,24 @@ export default function WorkspaceHome({
   }, [canEdit, reload])
 
   return <div className="nexus-home">
-    <section className="nexus-home-card nexus-home-hero">
-      <h2>{t.title}</h2>
-      <p>{canEdit ? t.intro : labels[locale].readOnly}</p>
-      <div className="nexus-home-actions">
+    <section className="nexus-home-hero">
+      <div className="nexus-home-intro">
+        <h2>{t.title}</h2>
+        <p>{canEdit ? t.intro : labels[locale].readOnly}</p>
         {canEdit
-          ? <button type="button" className="nexus-primary" disabled={!!opening} onClick={onImport}>{labels[locale].upload}</button>
+          ? <button type="button" className="nexus-primary" disabled={!!opening} onClick={onImport}>
+            <WorkspaceIcon name="import" /> {labels[locale].upload}
+          </button>
           : <button type="button" className="nexus-primary" onClick={onHistory}>{labels[locale].history}</button>}
-        {recent && <button type="button" className="nexus-utility nexus-home-resume"
-          disabled={!!opening} onClick={() => onOpen(recent.id)}>
-          {opening === recent.id ? t.opening : t.resume} <strong>{recent.filename}</strong>
-        </button>}
       </div>
+      {recent && <button type="button" className="nexus-home-resume" disabled={!!opening}
+        onClick={() => onOpen(recent.id)}>
+        <span className="nexus-home-icon"><WorkspaceIcon name="sheet" /></span>
+        <span className="nexus-home-item">
+          <span>{opening === recent.id ? t.opening : t.resume}</span>
+          <strong>{recent.filename}</strong>
+        </span>
+      </button>}
     </section>
 
     {actionError && <p className="nexus-warning" role="alert">{actionError}</p>}
@@ -100,47 +110,57 @@ export default function WorkspaceHome({
     <div className="nexus-home-recent">
       <section className="nexus-home-card">
         <div className="nexus-home-heading">
-          <h2>{t.recent}</h2>
+          <h2><WorkspaceIcon name="database" /> {t.recent}</h2>
           <button type="button" className="nexus-utility" onClick={onHistory}>{t.all}</button>
         </div>
-        {datasetsError && <div>
+        {datasetsError && <div className="nexus-home-feedback">
           <p className="nexus-warning" role="alert">{datasetsError}</p>
           <button type="button" className="nexus-utility" onClick={onRefreshDatasets}>{t.retry}</button>
         </div>}
-        {datasetsLoading && !datasets.length && <p role="status">{t.loading}</p>}
-        {!datasetsLoading && !datasetsError && !datasets.length && <p>{t.noDatasets}</p>}
+        {datasetsLoading && !datasets.length && <p className="nexus-home-feedback" role="status">{t.loading}</p>}
+        {!datasetsLoading && !datasetsError && !datasets.length && <div className="nexus-home-empty">
+          <span className="nexus-home-icon"><WorkspaceIcon name="sheet" /></span>
+          <strong>{t.emptyDatasets}</strong>
+          <p>{t.noDatasets}</p>
+        </div>}
         {datasets.length > 0 && <ul className="nexus-home-list">
           {datasets.slice(0, 4).map((dataset) => <li key={dataset.id}>
-            <div>
-              <strong>{dataset.filename}</strong>
-              <time dateTime={dataset.created_at}>{formatDate.format(new Date(dataset.created_at))}</time>
-            </div>
-            <button type="button" className="nexus-utility" disabled={!!opening}
+            <button type="button" className="nexus-home-row" disabled={!!opening}
               aria-label={`${t.open} ${dataset.filename}`} onClick={() => onOpen(dataset.id)}>
-              {opening === dataset.id ? t.opening : t.open}
+              <span className="nexus-home-icon"><WorkspaceIcon name="sheet" /></span>
+              <span className="nexus-home-item">
+                <strong>{dataset.filename}</strong>
+                <time dateTime={dataset.created_at}>{formatDate.format(new Date(dataset.created_at))}</time>
+              </span>
+              <span className="nexus-home-row-action">{opening === dataset.id ? t.opening : t.open}</span>
             </button>
           </li>)}
         </ul>}
       </section>
 
       {canEdit && <section className="nexus-home-card">
-        <div className="nexus-home-heading"><h2>{t.reports}</h2></div>
-        {reportsError && <div>
+        <div className="nexus-home-heading"><h2><WorkspaceIcon name="report" /> {t.reports}</h2></div>
+        {reportsError && <div className="nexus-home-feedback">
           <p className="nexus-warning" role="alert">{reportsError}</p>
           <button type="button" className="nexus-utility" onClick={() => setReload((value) => value + 1)}>{t.retry}</button>
         </div>}
-        {reportsLoading && !reports.length && <p role="status">{t.loading}</p>}
-        {!reportsLoading && !reportsError && !reports.length && <p>{t.noReports}</p>}
+        {reportsLoading && !reports.length && <p className="nexus-home-feedback" role="status">{t.loading}</p>}
+        {!reportsLoading && !reportsError && !reports.length && <div className="nexus-home-empty">
+          <span className="nexus-home-icon"><WorkspaceIcon name="report" /></span>
+          <strong>{t.emptyReports}</strong>
+          <p>{t.noReports}</p>
+        </div>}
         {reports.length > 0 && <ul className="nexus-home-list">
           {reports.map((report) => <li key={report.id}>
-            <div>
-              <strong>{report.filename || labels[locale].analysis}</strong>
-              <span>{t.version} {report.version_number} · {t[report.approval_status]}</span>
-            </div>
-            <button type="button" className="nexus-utility" disabled={!!opening}
+            <button type="button" className="nexus-home-row" disabled={!!opening}
               aria-label={`${t.open} ${report.filename || labels[locale].analysis}, ${t.version} ${report.version_number}`}
               onClick={() => onOpen(report.dataset_id, report)}>
-              {opening === report.id ? t.opening : t.open}
+              <span className="nexus-home-icon"><WorkspaceIcon name="report" /></span>
+              <span className="nexus-home-item">
+                <strong>{report.filename || labels[locale].analysis}</strong>
+                <span>{t.version} {report.version_number} · {t[report.approval_status]}</span>
+              </span>
+              <span className="nexus-home-row-action">{opening === report.id ? t.opening : t.open}</span>
             </button>
           </li>)}
         </ul>}
