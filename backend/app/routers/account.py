@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from time import time
 import logging
 from typing import Literal
 
@@ -20,16 +20,15 @@ class AccountDeletion(BaseModel):
     confirmation: Literal["DELETE"]
 
 
-def _recent_sign_in(user) -> bool:
-    signed_in_at = getattr(user, "last_sign_in_at", None)
-    if isinstance(signed_in_at, str):
-        try:
-            signed_in_at = datetime.fromisoformat(signed_in_at.replace("Z", "+00:00"))
-        except ValueError:
-            return False
-    if not isinstance(signed_in_at, datetime) or signed_in_at.tzinfo is None:
+def _recent_sign_in(methods) -> bool:
+    if not isinstance(methods, list):
         return False
-    return timedelta(0) <= datetime.now(timezone.utc) - signed_in_at <= timedelta(minutes=15)
+    now = time()
+    return any(
+        type(method.get("timestamp")) is int
+        and 0 <= now - method["timestamp"] <= 15 * 60
+        for method in methods if isinstance(method, dict)
+    )
 
 
 def _remove_uploads(bucket, prefix: str) -> None:
@@ -70,7 +69,7 @@ def _delete_owned_account(user) -> None:
 @router.delete("/account", status_code=204, dependencies=[Depends(rate_limit("account_delete", 2, 60))])
 async def delete_account(request: Request, _payload: AccountDeletion, user=Depends(get_current_user)):
     pending = (getattr(user, "app_metadata", None) or {}).get("nexus_deletion_pending") is True
-    if not pending and not _recent_sign_in(user):
+    if not pending and not _recent_sign_in(getattr(request.state, "authentication_methods", None)):
         raise HTTPException(status_code=403, detail="Sign out and sign back in before deleting your account.")
     try:
         await run_in_threadpool(_delete_owned_account, user)
