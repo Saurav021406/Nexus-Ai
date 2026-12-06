@@ -16,8 +16,11 @@ type Preview = {
 }
 type Intent = { upload_id: string; filename: string; size_bytes: number }
 
-export default function ImportSource({ locale, onImport }: {
-  locale: Locale; onImport: (result: AnalysisResult) => void
+export default function ImportSource({ locale, onImport, versionOf, onCancelVersion }: {
+  locale: Locale
+  onImport: (result: AnalysisResult) => void
+  versionOf?: { id: string; filename: string } | null
+  onCancelVersion?: () => void
 }) {
   const t = labels[locale]
   const [busy, setBusy] = useState(false)
@@ -31,6 +34,8 @@ export default function ImportSource({ locale, onImport }: {
   const [options, setOptions] = useState<Options>({ numeric_columns: [] })
   const [reviewed, setReviewed] = useState('')
   const [reviewBusy, setReviewBusy] = useState(false)
+  const [reviewMs, setReviewMs] = useState<number | null>(null)
+  const signedTransferMs = useRef<number | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
   const intent = useRef<{ file: File; value: Intent } | null>(null)
@@ -43,15 +48,23 @@ export default function ImportSource({ locale, onImport }: {
     return () => { controller.abort(); pending.current?.abort() }
   }, [])
 
-  async function importData(request: (signal: AbortSignal) => Promise<AnalysisResult>) {
+  async function importData(request: (signal: AbortSignal) => Promise<AnalysisResult>, fileImport = true) {
     if (pending.current) return
     const controller = new AbortController()
     pending.current = controller
     setError('')
     setBusy(true)
+    const started = performance.now()
     try {
       const result = await request(controller.signal)
-      if (!controller.signal.aborted) onImport(result)
+      if (!controller.signal.aborted) onImport({
+        ...result,
+        import_timings: {
+          ...result.import_timings, request_ms: Math.round(performance.now() - started),
+          preview_ms: fileImport ? reviewMs ?? undefined : undefined,
+          transfer_ms: fileImport ? signedTransferMs.current ?? undefined : undefined,
+        },
+      })
     } catch (err) {
       if (!controller.signal.aborted) setError((err as Error).message)
     } finally {
@@ -65,6 +78,7 @@ export default function ImportSource({ locale, onImport }: {
       const body = new FormData()
       body.append('file', file)
       if (choices) body.append('options', JSON.stringify(choices))
+      if (!preview && versionOf) body.append('version_of', versionOf.id)
       return apiFetch(preview ? '/datasets/upload/review' : '/datasets/upload', { method: 'POST', body, signal })
     }
     let value = intent.current?.file === file ? intent.current.value : null
@@ -74,15 +88,17 @@ export default function ImportSource({ locale, onImport }: {
         method: 'POST', body: JSON.stringify(metadata), signal,
       })
       signal.throwIfAborted()
+      const started = performance.now()
       const { error } = await supabase.storage.from('datasets').uploadToSignedUrl(path, token, file)
       if (error) throw new Error(error.message)
+      signedTransferMs.current = Math.round(performance.now() - started)
       signal.throwIfAborted()
       value = { ...metadata, upload_id }
       intent.current = { file, value }
     }
     try {
       return await apiFetch(preview ? '/datasets/upload/review-signed' : '/datasets/upload/complete', {
-        method: 'POST', body: JSON.stringify({ ...value, options: choices }), signal,
+        method: 'POST', body: JSON.stringify({ ...value, options: choices, version_of: preview ? undefined : versionOf?.id }), signal,
       })
     } catch (error) {
       if ((error as Error).message.includes('uploaded file was not found')) intent.current = null
@@ -96,12 +112,14 @@ export default function ImportSource({ locale, onImport }: {
     pending.current = controller
     setReviewBusy(true)
     setError('')
+    const started = performance.now()
     try {
       const response: Preview = await transfer(file, choices, true, controller.signal)
       if (controller.signal.aborted) return
       // Let the server keep the original upload when the default worksheet is selected.
       setReviewed(JSON.stringify(choices))
       setReview(response)
+      setReviewMs(Math.round(performance.now() - started))
     } catch (error) {
       if (!controller.signal.aborted) setError((error as Error).message)
     } finally {
@@ -112,10 +130,16 @@ export default function ImportSource({ locale, onImport }: {
 
   function chooseFile(next?: File) {
     if (!next || pending.current) return
+    if (versionOf && !/\.(csv|xlsx?|json|zip)$/i.test(next.name)) {
+      setError('Choose a CSV, Excel, JSON, or ZIP containing tabular files for this version.')
+      return
+    }
     setFile(next)
     setReview(null)
     setReviewed('')
     setError('')
+    setReviewMs(null)
+    signedTransferMs.current = null
     intent.current = null
     const choices = { numeric_columns: [] }
     setOptions(choices)
@@ -128,6 +152,10 @@ export default function ImportSource({ locale, onImport }: {
 
   return (
     <div className="nexus-import">
+      {versionOf && <div className="nexus-source">
+        <div><h2>Import a new version</h2><p className="nexus-muted break-words">{versionOf.filename}</p></div>
+        <button type="button" className="nexus-utility" onClick={onCancelVersion} disabled={busyAny}>Cancel version import</button>
+      </div>}
       <div className={`nexus-dropzone${dragging ? ' nexus-dropzone--active' : ''}`}
         onDragOver={(event) => { event.preventDefault(); if (!busyAny) setDragging(true) }}
         onDragLeave={(event) => {
@@ -151,13 +179,14 @@ export default function ImportSource({ locale, onImport }: {
         <button type="button" className="nexus-primary" disabled={busyAny} onClick={() => input.current?.click()}>
           {reviewBusy ? 'Reading preview…' : busy ? t.importing : t.browse}
         </button>
-        <input ref={input} hidden type="file" accept={accepted} onChange={(event) => {
+        <input ref={input} hidden type="file" accept={versionOf ? '.csv,.xlsx,.xls,.json,.zip' : accepted} onChange={(event) => {
           chooseFile(event.target.files?.[0])
           event.target.value = ''
         }} />
       </div>
       {file && <section className="nexus-tool__form nexus-import-review" aria-label="Review import">
         <div><h2>Review import</h2><p className="nexus-muted break-words">{file.name}</p></div>
+        {reviewMs !== null && <p className="nexus-muted">Preview ready in {(reviewMs / 1000).toFixed(2)} seconds.</p>}
         {review && <>
           {review.sheets.length > 0 && <label>Worksheet
             <select value={options.sheet ?? review.sheet ?? ''} disabled={busyAny}
@@ -217,13 +246,14 @@ export default function ImportSource({ locale, onImport }: {
           </button>
         </div>
       </section>}
-      <form className="nexus-source" onSubmit={(event) => {
+      {!versionOf && <form className="nexus-source" onSubmit={(event) => {
         event.preventDefault()
         if (source) {
           setFile(null)
+          signedTransferMs.current = null
           void importData((signal) => apiFetch('/connectors/database/import', {
             method: 'POST', body: JSON.stringify({ source }), signal,
-          }))
+          }), false)
         }
       }}>
         <div>
@@ -239,7 +269,7 @@ export default function ImportSource({ locale, onImport }: {
           </select>
           <button type="submit" className="nexus-utility" disabled={busyAny || !source}>{t.snapshot}</button>
         </div>}
-      </form>
+      </form>}
       {busy && <p role="status" className="nexus-muted">{t.importing}</p>}
       {!file && error && <p className="nexus-warning" role="alert">{error}</p>}
     </div>

@@ -27,7 +27,8 @@ export default function WorkspacePlot(props: ComponentProps<typeof Plot>) {
     <dialog ref={dialog} onClose={() => setOpen(false)} className="nexus-chart-dialog" aria-label="Expanded chart">
       <form method="dialog"><button className="nexus-utility" autoFocus>Close chart</button></form>
       {open && <Plot {...props} divId={undefined} useResizeHandler
-        style={{ width: '100%', height: 'min(70dvh, 42rem)' }} />}
+        style={{ width: '100%', height: 'min(70dvh, 42rem)' }}
+        onClick={props.onClick ? (event) => { dialog.current?.close(); props.onClick?.(event) } : undefined} />}
     </dialog>
   </div>
 }

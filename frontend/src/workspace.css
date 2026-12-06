@@ -240,6 +240,8 @@
 }
 .nexus-chart-dialog::backdrop { background: #02030bd9; }
 .nexus-chart-dialog form { display: flex; justify-content: flex-end; margin-bottom: 0.6rem; }
+.nexus-chart-rows { width: min(42rem, calc(100% - 1rem)); margin-inline-end: 0.5rem; }
+.nexus-chart-rows .nexus-preview-scroll { max-height: min(60vh, 25rem); }
 
 @media (max-width: 56rem) {
   .nexus-app .nexus-layout { grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }

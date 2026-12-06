@@ -12,7 +12,7 @@ from PIL import Image
 from pptx import Presentation
 
 from app.deps import get_current_user
-from app.routers import chat, report, upload
+from app.routers import chat, monitoring, report, upload, viz
 from app.services.upload_formats import read_tabular
 
 
@@ -135,3 +135,77 @@ def test_composed_report_preserves_chart_order_and_approval_gate(monkeypatch):
     pdf = client.post("/report/pdf", json={"report_id": report_id})
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF")
+
+
+def test_uploaded_revision_preserves_family_and_compares_duplicates(monkeypatch):
+    client, _ = client_for(upload.router)
+    parent, family = str(uuid4()), str(uuid4())
+    previous = pd.DataFrame({"Region": ["East", "East", "West"], "Revenue": [10, 10, 30]})
+    updated = pd.DataFrame({"Region": ["East", "West", "North"], "Revenue": [10, 60, 8], "Channel": ["A"] * 3})
+    monkeypatch.setattr(upload, "load_dataset_profile", lambda *_: (
+        {"id": parent, "version_family_id": family}, {"kind": "tabular"},
+    ))
+
+    def capture(_filename, _stored_name, _content, profile, owner, **keys):
+        assert owner == "workspace-owner"
+        assert keys["parent_version_id"] == parent and keys["version_family_id"] == family
+        return profile
+
+    monkeypatch.setattr(upload, "store_dataset", capture)
+    response = client.post("/datasets/upload", data={"version_of": parent},
+                           files={"file": ("next.csv", updated.to_csv(index=False).encode())})
+    assert response.status_code == 200
+    assert response.json()["parent_version_id"] == parent
+    assert response.json()["import_timings"]["processing_ms"] >= 0
+    compare = upload._compare_frames(previous, updated)
+    assert (compare["rows_added"], compare["rows_removed"]) == (2, 2)
+    assert compare["columns_added"] == ["Channel"]
+    assert compare["metrics"][0] == {"column": "Revenue", "before": 50, "after": 78, "change": 28}
+
+
+def test_filtered_dashboard_and_drilldown_use_the_same_rows(monkeypatch):
+    client, _ = client_for(viz.router)
+    frame = pd.DataFrame({
+        "Date": ["2025-01-01", "2025-01-02", "2025-01-03", "2025-01-04"],
+        "Region": ["West", "East", "West", "West"],
+        "Revenue": [10, 20, 30, 40],
+    })
+    monkeypatch.setattr(viz, "get_dataset_dataframe", lambda *_: frame)
+    recipe = {"chart_type": "bar", "x": "Region", "y": "Revenue", "agg": "sum", "title": "Revenue by region"}
+    filters = {"date_column": "Date", "start": "2025-01-02", "end": "2025-01-03", "category_column": "Region",
+               "category_value": "West"}
+    base = {"dataset_id": "local-chart", "filters": filters}
+    dashboard = client.post("/viz/dashboard", json={**base, "recipes": [
+        recipe, {**recipe, "y": "removed_column", "title": "Outdated chart"},
+    ]}).json()
+    assert dashboard["row_count"] == 1 and len(dashboard["charts"]) == 1
+    assert "removed_column" in dashboard["skipped"][0]
+    source = client.post("/viz/drilldown", json={**base, "recipe": recipe, "category": "West"}).json()
+    assert source["total"] == 1 and source["aggregate"] == 30
+    assert source["rows"][0][0] == "3"
+
+
+def test_csv_page_preserves_records_with_embedded_newlines(monkeypatch):
+    client, _ = client_for(upload.router)
+    db = MagicMock()
+    db.storage.from_.return_value.download.return_value = b'label,amount\n"a\nmultiline",1\nb,2\nc,3\n'
+    monkeypatch.setattr(upload, "get_dataset_record", lambda *_: {"storage_path": "owned.csv"})
+    monkeypatch.setattr(upload, "supabase_admin", db)
+    response = client.get(f"/datasets/{uuid4()}/rows?offset=1&limit=1")
+    assert response.status_code == 200
+    assert response.json()["rows"] == [["b", "2"]]
+    assert response.json()["more"] is True
+
+
+def test_monitor_settings_validate_repeat_and_owner_link(monkeypatch):
+    client, _ = client_for(monitoring.router)
+    rule, dataset = str(uuid4()), str(uuid4())
+    check_owner = MagicMock(return_value={"id": dataset})
+    store = MagicMock(return_value={"id": rule})
+    monkeypatch.setattr(monitoring, "get_dataset_record", check_owner)
+    monkeypatch.setattr(monitoring.monitoring, "update_rule_settings", store)
+    assert client.patch(f"/monitoring/rules/{rule}", json={"repeat_minutes": 2}).status_code == 422
+    settings = {"repeat_minutes": 30, "analysis_dataset_id": dataset}
+    assert client.patch(f"/monitoring/rules/{rule}", json=settings).status_code == 200
+    check_owner.assert_called_once_with(dataset, "workspace-owner")
+    store.assert_called_once_with(rule, "workspace-owner", settings)

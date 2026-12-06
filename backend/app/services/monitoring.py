@@ -123,6 +123,12 @@ def create_rule(user_id: str, rule: dict[str, Any]) -> dict[str, Any]:
     return result.data[0]
 
 
+def update_rule_settings(rule_id: str, user_id: str, settings: dict[str, Any]) -> dict[str, Any] | None:
+    result = _execute_storage(lambda: supabase_admin.table(RULES_TABLE)
+                              .update(settings).eq("id", rule_id).eq("user_id", user_id).execute())
+    return result.data[0] if result.data else None
+
+
 def delete_rule(rule_id: str, user_id: str) -> bool:
     result = _execute_storage(
         lambda: (

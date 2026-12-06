@@ -4,14 +4,16 @@ from __future__ import annotations
 
 from hmac import compare_digest
 from typing import Literal
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import settings
 from app.deps import get_current_user, require_editor
 from app.services import monitoring
+from app.services.datasets import get_dataset_record
 
 router = APIRouter(prefix="/monitoring", tags=["monitoring"])
 
@@ -21,7 +23,19 @@ class MonitorPreviewRequest(BaseModel):
     metric_column: str = Field(min_length=1, max_length=63)
 
 
-class MonitorCreateRequest(MonitorPreviewRequest):
+class MonitorSettings(BaseModel):
+    repeat_minutes: int = Field(default=0, ge=0, le=10080)
+    analysis_dataset_id: UUID | None = None
+
+    @field_validator("repeat_minutes")
+    @classmethod
+    def validate_repeat(cls, value):
+        if 0 < value < 15:
+            raise ValueError("Choose at least 15 minutes between repeat alerts.")
+        return value
+
+
+class MonitorCreateRequest(MonitorPreviewRequest, MonitorSettings):
     name: str = Field(min_length=1, max_length=100)
     comparison: Literal["above", "below"]
     threshold: float = Field(allow_inf_nan=False)
@@ -85,6 +99,8 @@ async def create_monitor_rule(payload: MonitorCreateRequest, user=Depends(get_cu
             ),
         )
     try:
+        if payload.analysis_dataset_id:
+            await run_in_threadpool(get_dataset_record, str(payload.analysis_dataset_id), user.id)
         current_value = await run_in_threadpool(
             monitoring.read_metric_value,
             payload.source_table,
@@ -94,7 +110,7 @@ async def create_monitor_rule(payload: MonitorCreateRequest, user=Depends(get_cu
         rule = await run_in_threadpool(
             monitoring.create_rule,
             user.id,
-            payload.model_dump(exclude={"source_table", "metric_column"})
+            payload.model_dump(mode="json", exclude={"source_table", "metric_column"})
             | {
                 "source_table": payload.source_table,
                 "metric_column": payload.metric_column,
@@ -106,6 +122,22 @@ async def create_monitor_rule(payload: MonitorCreateRequest, user=Depends(get_cu
     except (ValueError, monitoring.MonitoringStorageError) as error:
         _raise_monitoring_error(error)
     return {"rule": rule}
+
+
+@router.patch("/rules/{rule_id}", dependencies=[Depends(require_editor)])
+async def set_monitor_settings(rule_id: UUID, payload: MonitorSettings, user=Depends(get_current_user)):
+    changes = payload.model_dump(mode="json", exclude_unset=True)
+    if not changes:
+        raise HTTPException(422, "Choose a repeat interval or analysis dataset.")
+    if changes.get("analysis_dataset_id"):
+        await run_in_threadpool(get_dataset_record, changes["analysis_dataset_id"], user.id)
+    try:
+        saved = await run_in_threadpool(monitoring.update_rule_settings, str(rule_id), user.id, changes)
+    except monitoring.MonitoringStorageError as error:
+        _raise_monitoring_error(error)
+    if not saved:
+        raise HTTPException(404, "Monitor not found.")
+    return {"rule": saved}
 
 
 @router.delete("/rules/{rule_id}", dependencies=[Depends(require_editor)])

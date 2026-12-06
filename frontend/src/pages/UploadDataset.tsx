@@ -16,6 +16,8 @@ import QualityReview from './QualityReview'
 import WorkspaceNavigation, { type WorkspaceTool } from './WorkspaceNavigation'
 import WorkspaceHome, { type RecentReport } from './WorkspaceHome'
 import DataPreviewTable from './DataPreviewTable'
+import DatasetVersions, { DatasetRows } from './DatasetVersions'
+import { chartSelection, ChartRows, DashboardSettings, type ChartRecipe, type ChartFilters, type PointSelection } from './ChartWorkspace'
 import ReportBuilder, { emptyReportDraft, maxReportItems, type ReportDraft, type ReportItem } from './ReportBuilder'
 import { apiFetch } from '../lib/api'
 import { labels, locales, type Locale, type WorkspaceRole } from '../lib/locale'
@@ -43,6 +45,8 @@ interface ColumnInfo {
 export interface AnalysisResult {
   dataset_id: string
   filename: string
+  parent_version_id?: string | null
+  import_timings?: { processing_ms?: number; storage_ms?: number; request_ms?: number; preview_ms?: number; transfer_ms?: number }
   kind?: 'tabular' | 'document'
   // Tabular fields - present when kind is 'tabular' (or omitted, for
   // backward compatibility with responses from before documents existed)
@@ -475,14 +479,15 @@ interface PlotlyFigure {
   layout: Record<string, unknown>
 }
 
-interface VizChart {
-  chart_type: string
-  x: string | null
-  y: string | null
-  title: string
+interface VizChart extends ChartRecipe {
   figure: PlotlyFigure
   insight?: string
   reasoning?: string | null
+  filters?: ChartFilters
+}
+
+function chartRecipe({ chart_type, x, y, title, color, agg }: VizChart): ChartRecipe {
+  return { chart_type, x, y, title, color: color ?? null, agg: agg ?? 'sum' }
 }
 
 interface VizGenerateResponse {
@@ -510,6 +515,7 @@ interface SavedWorkspace {
     reportId: string | null
     reportSummary: string | null
     reportDraft: ReportDraft
+    dashboardPlan?: { pins: ChartRecipe[]; filters: ChartFilters }
   }
 }
 
@@ -704,6 +710,7 @@ export default function UploadDataset({
   const [verifyCalculation, setVerifyCalculation] = useState(false)
   const voice = useVoice(activeTab === 'chat', locales[locale].speech)
   const [result, setResult] = useState<AnalysisResult | null>(null)
+  const [versionTarget, setVersionTarget] = useState<{ id: string; filename: string } | null>(null)
   const [reportDraft, setReportDraft] = useState<ReportDraft>(emptyReportDraft)
   const [reportItemNotice, setReportItemNotice] = useState('')
   const [recentWorkspace, setRecentWorkspace] = useState<{ id: string; filename: string } | null>(null)
@@ -860,6 +867,13 @@ export default function UploadDataset({
   const [vizError, setVizError] = useState<string | null>(null)
   const [vizResult, setVizResult] = useState<VizGenerateResponse | null>(null)
   const [dashboardCharts, setDashboardCharts] = useState<VizChart[] | null>(null)
+  const [dashboardPins, setDashboardPins] = useState<ChartRecipe[]>([])
+  const [dashboardFilters, setDashboardFilters] = useState<ChartFilters>({})
+  const [dashboardFeedback, setDashboardFeedback] = useState('')
+  const dashboardRequest = useRef<AbortController | null>(null)
+  const [inspectedChart, setInspectedChart] = useState<{ recipe: ChartRecipe; filters?: ChartFilters; selection: PointSelection } | null>(null)
+  useEffect(() => () => dashboardRequest.current?.abort(), [])
+  useEffect(() => { if (activeTab !== 'upload') setVersionTarget(null) }, [activeTab])
   const [dashboardLoading, setDashboardLoading] = useState(false)
   const [dashboardError, setDashboardError] = useState<string | null>(null)
 
@@ -983,6 +997,13 @@ export default function UploadDataset({
   }, [activeTab])
 
   function loadImportedSource(data: AnalysisResult, nextTab: WorkspaceTab = 'profile') {
+    dashboardRequest.current?.abort()
+    dashboardRequest.current = null
+    setDashboardLoading(false)
+    setDashboardPins([])
+    setDashboardFilters({})
+    setDashboardFeedback('')
+    setInspectedChart(null)
     workspaceSave.current?.abort()
     workspaceSave.current = null
     setWorkspaceSaving(false)
@@ -1016,6 +1037,7 @@ export default function UploadDataset({
       reportId: reportContent?.id ?? null,
       reportSummary: reportContent?.approval_status === 'rejected' ? reportContent.executive_summary : null,
       reportDraft,
+      dashboardPlan: { pins: dashboardPins, filters: dashboardFilters },
     }
     try {
       const saved = await apiFetch(`/datasets/${result.dataset_id}/workspace`, {
@@ -1071,6 +1093,10 @@ export default function UploadDataset({
       setRootCauseDirection(state.comparison?.direction ?? 'decrease')
       setRootCauseSegmentColumns(state.comparison?.segments ?? [])
       if (Array.isArray(state.reportDraft?.items)) setReportDraft(state.reportDraft)
+      if (Array.isArray(state.dashboardPlan?.pins)) {
+        setDashboardPins(state.dashboardPlan.pins.slice(0, 8))
+        setDashboardFilters(state.dashboardPlan.filters ?? {})
+      }
       setWorkspaceSavedAt(snapshot?.saved_at ?? null)
     }
     if (savedReport?.dataset_id === id) {
@@ -2176,28 +2202,84 @@ export default function UploadDataset({
   }
 
   async function handleGenerateDashboard() {
-    if (!result) return
+    if (!result || dashboardRequest.current) return
+    const controller = new AbortController()
+    dashboardRequest.current = controller
+    const filters = {
+      ...dashboardFilters,
+      date_format: dashboardFilters.date_column === result.date_mapping?.column ? result.date_mapping?.format : undefined,
+    }
     setDashboardLoading(true)
     setDashboardError(null)
+    setDashboardFeedback('')
     setDashboardCharts(null)
     try {
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/viz/dashboard`, {
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataset_id: result.dataset_id }),
+        signal: controller.signal,
+        body: JSON.stringify({ dataset_id: result.dataset_id, filters, recipes: dashboardPins.length ? dashboardPins : undefined }),
       })
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}))
         throw new Error(errBody.detail || `Dashboard generation failed (${response.status})`)
       }
       const data = await response.json()
-      setDashboardCharts(data.charts)
+      if (!controller.signal.aborted) {
+        setDashboardCharts((data.charts as VizChart[]).map((chart) => ({ ...chart, filters })))
+        setDashboardFeedback(data.row_count === 0 ? 'No rows match these filters.' : [
+          `${Number(data.row_count).toLocaleString()} rows in this dashboard.`, ...(data.skipped ?? []),
+        ].join(' '))
+      }
     } catch (err) {
-      setDashboardError((err as Error).message)
+      if (!controller.signal.aborted) setDashboardError((err as Error).message)
     } finally {
-      setDashboardLoading(false)
+      if (dashboardRequest.current === controller) {
+        dashboardRequest.current = null
+        setDashboardLoading(false)
+      }
     }
+  }
+
+  async function loadPreviousDashboard(previousId: string) {
+    const controller = new AbortController()
+    if (dashboardRequest.current) return
+    dashboardRequest.current = controller
+    setDashboardLoading(true)
+    setDashboardError(null)
+    setDashboardFeedback('')
+    try {
+      const previous: SavedWorkspace | null = await apiFetch(`/datasets/${previousId}/workspace`, { signal: controller.signal })
+      if (controller.signal.aborted) return
+      const plan = previous?.state?.dashboardPlan
+      if (!plan?.pins?.length) {
+        setDashboardFeedback('The previous version has no saved pinned dashboard.')
+        return
+      }
+      setDashboardPins(plan.pins.slice(0, 8))
+      setDashboardFilters(plan.filters ?? {})
+      setDashboardFeedback('Dashboard loaded. Build it to apply the saved filters to this version.')
+    } catch (error) {
+      if (!controller.signal.aborted) setDashboardError((error as Error).message)
+    } finally {
+      if (dashboardRequest.current === controller) {
+        dashboardRequest.current = null
+        setDashboardLoading(false)
+      }
+    }
+  }
+
+  function inspectChart(chart: VizChart, event: unknown) {
+    const recipe = chartRecipe(chart)
+    const selection = chartSelection(recipe, event)
+    if (selection) setInspectedChart({ recipe, selection, filters: chart.filters })
+  }
+
+  function pinChart(chart: VizChart) {
+    const recipe = chartRecipe(chart)
+    setDashboardPins((pins) => pins.length >= 8 || pins.some((pin) => JSON.stringify(pin) === JSON.stringify(recipe))
+      ? pins : [...pins, recipe])
   }
 
   const needsDataset = result ? undefined : 'datasetUnavailable'
@@ -2293,7 +2375,16 @@ export default function UploadDataset({
 
         {activeTab === 'upload' && <div className="nexus-tool">
           <p className="nexus-page-note">{canEdit ? t.help : t.readOnly}</p>
-          {canEdit ? <ImportSource locale={locale} onImport={loadImportedSource} /> :
+          {canEdit ? <ImportSource locale={locale} versionOf={versionTarget}
+            onCancelVersion={() => { setVersionTarget(null); onTabChange('profile') }}
+            onImport={(data) => {
+              const copyDashboard = versionTarget?.id === result?.dataset_id
+              loadImportedSource(data)
+              if (copyDashboard) {
+                setDashboardPins(dashboardPins)
+                setDashboardFilters(dashboardFilters)
+              }
+            }} /> :
             <button className="nexus-primary justify-self-start" onClick={() => onTabChange('history')}>{t.history}</button>}
         </div>}
 
@@ -2324,7 +2415,7 @@ export default function UploadDataset({
 
       {activeTab === 'email' && <EmailGenerator />}
 
-      {activeTab === 'monitoring' && <LiveMonitoring canEdit={canEdit} />}
+      {activeTab === 'monitoring' && <LiveMonitoring canEdit={canEdit} onOpenAnalysis={openWorkspace} />}
 
       {activeTab === 'audit-logs' && <AuditLogs />}
 
@@ -2368,6 +2459,22 @@ export default function UploadDataset({
             <Stat label="Columns" value={result.column_count ?? 0} />
           </div>
 
+          {result.import_timings && <details className="nexus-surface px-3 py-2">
+            <summary className="cursor-pointer font-semibold">Import timing</summary>
+            <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {([
+                ['Preview round trip', result.import_timings.preview_ms],
+                ['Signed file transfer', result.import_timings.transfer_ms],
+                ['Confirm import round trip', result.import_timings.request_ms],
+                ['Server preparation and profiling', result.import_timings.processing_ms],
+                ['Server storage and indexing', result.import_timings.storage_ms],
+              ] as const).map(([label, ms]) => ms != null && <div key={label}>
+                <dt className="nexus-muted">{label}</dt><dd>{(ms / 1000).toFixed(2)} s</dd>
+              </div>)}
+            </dl>
+          </details>}
+          <DatasetVersions key={`versions-${result.dataset_id}`} datasetId={result.dataset_id} canEdit={canEdit} onOpenVersion={openWorkspace}
+            onNewVersion={() => { setVersionTarget({ id: result.dataset_id, filename: result.filename }); onTabChange('upload') }} />
           <DatasetReadiness key={result.dataset_id} dataset={result} locale={locale} canEdit={canEdit}
             onOpen={onTabChange} onCompare={openComparison} onDateMapping={updateDateMapping} />
 
@@ -2404,6 +2511,7 @@ export default function UploadDataset({
               columns={(result.columns ?? []).map((column) => column.name)}
               rows={(result.preview_rows ?? []).map((row) => (result.columns ?? []).map((column) => row[column.name] ?? ''))} />
           </div>
+          <DatasetRows key={`rows-${result.dataset_id}`} datasetId={result.dataset_id} />
         </div>
       )}
 
@@ -4863,11 +4971,16 @@ export default function UploadDataset({
                     useResizeHandler
                     style={{ width: '100%', height: '420px' }}
                     className="rounded-lg border border-slate-800"
+                    onClick={(event) => inspectChart(chart, event)}
                   />
+                  {['bar', 'pie', 'line', 'area', 'scatter'].includes(chart.chart_type) &&
+                    <p className="nexus-muted">Select a bar, slice or point to inspect its rows.</p>}
                   {chart.insight && <p className="text-sm text-slate-300">{chart.insight}</p>}
                   {canBuildReport && <button type="button" className="nexus-utility mr-2"
                     disabled={reportDraft.items.length >= maxReportItems}
                     onClick={() => addToReport({ heading: chart.title || 'Dataset chart', body: chart.insight ?? '', figure: chart.figure })}>Add to report</button>}
+                  <button type="button" className="nexus-utility mr-2" disabled={dashboardPins.length >= 8}
+                    onClick={() => pinChart(chart)}>Pin to dashboard</button>
                   <button
                     onClick={() => handleShareChart(chart, `result-${i}`)}
                     className="text-xs text-slate-400 hover:text-slate-200"
@@ -4881,18 +4994,24 @@ export default function UploadDataset({
 
           {/* Auto dashboard */}
           <div className="rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h4 className="text-sm font-medium text-slate-200">Auto-generated dashboard</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-sm font-medium text-slate-200">Reusable dashboard</h4>
               <button
                 onClick={handleGenerateDashboard}
                 disabled={dashboardLoading}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium hover:bg-emerald-500 disabled:opacity-50"
               >
-                {dashboardLoading ? 'Building dashboard...' : 'Generate dashboard'}
+                {dashboardLoading ? 'Building dashboard…' : dashboardPins.length ? 'Build pinned dashboard' : 'Generate dashboard'}
               </button>
             </div>
+            <p className="nexus-muted">Pin charts to choose their order. Save analysis to keep the chart choices and filters.</p>
+            {result.parent_version_id && <button type="button" className="nexus-utility" disabled={dashboardLoading}
+              onClick={() => void loadPreviousDashboard(result.parent_version_id!)}>Use previous dashboard</button>}
+            <DashboardSettings columns={(result.columns ?? []).map((column) => column.name)}
+              filters={dashboardFilters} onChange={setDashboardFilters} pins={dashboardPins} onPins={setDashboardPins} />
 
             {dashboardError && <ErrorBanner message={dashboardError} />}
+            {dashboardFeedback && <p className="nexus-muted" role="status">{dashboardFeedback}</p>}
 
             {dashboardCharts && (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -4909,11 +5028,14 @@ export default function UploadDataset({
                       }}
                       useResizeHandler
                       style={{ width: '100%', height: '340px' }}
+                      onClick={(event) => inspectChart(chart, event)}
                     />
                     {chart.insight && <p className="text-xs text-slate-400 px-1">{chart.insight}</p>}
                     {canBuildReport && <button type="button" className="nexus-utility mr-2"
                       disabled={reportDraft.items.length >= maxReportItems}
                       onClick={() => addToReport({ heading: chart.title || 'Dataset chart', body: chart.insight ?? '', figure: chart.figure })}>Add to report</button>}
+                    <button type="button" className="nexus-utility mr-2" disabled={dashboardPins.length >= 8}
+                      onClick={() => pinChart(chart)}>Pin to dashboard</button>
                     <button
                       onClick={() => handleShareChart(chart, `dash-${i}`)}
                       className="text-xs text-slate-500 hover:text-slate-300 px-1"
@@ -4925,6 +5047,10 @@ export default function UploadDataset({
               </div>
             )}
           </div>
+          {inspectedChart && <ChartRows datasetId={result.dataset_id} recipe={inspectedChart.recipe}
+            filters={inspectedChart.filters} selection={inspectedChart.selection} onClose={() => setInspectedChart(null)}
+            onAdd={canBuildReport && reportDraft.items.length < maxReportItems
+              ? (heading, body) => addToReport({ heading, body }) : undefined} />}
         </div>
       )}
 

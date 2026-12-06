@@ -1,12 +1,14 @@
 import json
 import math
 import uuid
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from threading import Lock
+from time import perf_counter
 
 import pandas as pd
-from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
@@ -17,7 +19,7 @@ from app.services.document_chunks import delete_document_chunks, ingest_document
 from app.services.document_extraction import ExtractionError, extract_document_text
 from app.services.rate_limiter import rate_limit
 from app.supabase_client import supabase_admin
-from app.services.upload_formats import DOCUMENT_EXTENSIONS, TABULAR_EXTENSIONS, read_archive, read_tabular
+from app.services.upload_formats import DOCUMENT_EXTENSIONS, STORED_DOCUMENT_EXTENSIONS, TABULAR_EXTENSIONS, read_archive, read_tabular
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 _profile_lock = Lock()
@@ -53,6 +55,7 @@ class ImportOptions(BaseModel):
 class CompleteDatasetUpload(SignedDatasetUpload):
     upload_id: uuid.UUID
     options: ImportOptions | None = None
+    version_of: uuid.UUID | None = None
 
 
 def _validate_file_extension(filename: str | None) -> None:
@@ -107,7 +110,8 @@ def complete_dataset_upload(payload: CompleteDatasetUpload, user=Depends(require
     if existing:
         return {"dataset_id": dataset_id, "filename": existing[0]["filename"], **json.loads(existing[0]["analysis"])}
     bucket, path, raw_bytes = _pending_file(payload, user.id)
-    result = process_upload(payload.filename, raw_bytes, user.id, dataset_id=dataset_id, options=payload.options)
+    result = process_upload(payload.filename, raw_bytes, user.id, dataset_id=dataset_id,
+                            options=payload.options, version_of=payload.version_of)
     try:
         bucket.remove([path])
     except Exception:
@@ -212,13 +216,12 @@ def review_signed_dataset(payload: CompleteDatasetUpload, user=Depends(require_e
 
 def _dtype_to_simple(dtype) -> str:
     """Map pandas dtypes to simple labels for the frontend."""
-    dtype_str = str(dtype)
-    if "int" in dtype_str or "float" in dtype_str:
-        return "numeric"
-    if "datetime" in dtype_str:
-        return "datetime"
-    if "bool" in dtype_str:
+    if pd.api.types.is_bool_dtype(dtype):
         return "boolean"
+    if pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_complex_dtype(dtype):
+        return "numeric"
+    if pd.api.types.is_datetime64_any_dtype(dtype):
+        return "datetime"
     return "text"
 
 
@@ -227,17 +230,19 @@ def analyze_csv(df: pd.DataFrame) -> dict:
     columns_info = []
     for col in df.columns:
         series = df[col]
+        dtype = _dtype_to_simple(series.dtype)
+        missing = int(series.isna().sum())
         col_info = {
             "name": col,
-            "dtype": _dtype_to_simple(series.dtype),
-            "missing_count": int(series.isna().sum()),
-            "missing_pct": round(float(series.isna().mean()) * 100, 2),
+            "dtype": dtype,
+            "missing_count": missing,
+            "missing_pct": round(100 * missing / len(series), 2) if len(series) else 0,
             "unique_count": int(series.nunique()),
         }
-        if _dtype_to_simple(series.dtype) == "numeric":
-            desc = series.describe()
+        if dtype == "numeric":
+            desc = series.agg(["mean", "min", "max", "std"])
             col_info["stats"] = {
-                key: round(float(desc[key]), 2) if math.isfinite(desc[key]) else None
+                key: round(float(desc[key]), 2) if pd.notna(desc[key]) and math.isfinite(desc[key]) else None
                 for key in ("mean", "min", "max", "std")
             }
         columns_info.append(col_info)
@@ -256,6 +261,7 @@ def analyze_csv(df: pd.DataFrame) -> dict:
 async def upload_dataset(
     file: UploadFile = File(...),
     options: str | None = Form(None),
+    version_of: uuid.UUID | None = Form(None),
     user=Depends(require_editor),
 ):
     _validate_file_extension(file.filename)
@@ -270,13 +276,21 @@ async def upload_dataset(
             status_code=400, detail=f"File too large ({size_mb:.1f}MB). Max is {MAX_FILE_SIZE_MB}MB."
         )
 
-    return await run_in_threadpool(process_upload, file.filename, raw_bytes, user.id, options=_form_options(options))
+    return await run_in_threadpool(process_upload, file.filename, raw_bytes, user.id,
+                                   options=_form_options(options), version_of=version_of)
 
 
 def process_upload(
     filename: str, raw_bytes: bytes, user_id: str, *, dataset_id: str | None = None,
-    options: ImportOptions | None = None,
+    options: ImportOptions | None = None, version_of: uuid.UUID | None = None,
 ) -> dict:
+    version_fields = {}
+    if version_of:
+        parent, profile = load_dataset_profile(str(version_of), user_id)
+        if profile.get("kind") == "document":
+            raise HTTPException(422, "Dataset versions require tabular data.")
+        version_fields = {"version_family_id": parent.get("version_family_id") or parent["id"], "parent_version_id": parent["id"]}
+    started = perf_counter()
     stored_filename = filename
     if options and (options.sheet is not None or options.numeric_columns or options.date):
         frame, _, mapping = _review_table(filename, raw_bytes, options)
@@ -307,12 +321,19 @@ def process_upload(
             raise HTTPException(400, str(error)) from error
     else:
         analysis = _handle_tabular_upload(filename, raw_bytes)
-    return store_dataset(filename, stored_filename, raw_bytes, analysis, user_id, dataset_id=dataset_id)
+    if version_of and analysis["kind"] == "document":
+        raise HTTPException(422, "Choose a tabular file to add a dataset version.")
+    prepared = perf_counter()
+    saved = store_dataset(filename, stored_filename, raw_bytes, analysis, user_id, dataset_id=dataset_id, **version_fields)
+    return {**saved, **({"parent_version_id": version_fields["parent_version_id"]} if version_fields else {}), "import_timings": {
+        "processing_ms": round(1000 * (prepared - started)),
+        "storage_ms": round(1000 * (perf_counter() - prepared)),
+    }}
 
 
 def store_dataset(
     filename: str, stored_filename: str, raw_bytes: bytes, analysis: dict, user_id: str,
-    *, dataset_id: str | None = None,
+    *, dataset_id: str | None = None, version_family_id: str | None = None, parent_version_id: str | None = None,
 ) -> dict:
     if len(raw_bytes) > MAX_FILE_SIZE_MB * 1024 * 1024:
         raise HTTPException(413, "The prepared dataset exceeds the 100 MB storage limit.")
@@ -359,6 +380,8 @@ def store_dataset(
                 "row_count": analysis.get("row_count", 0),
                 "column_count": analysis.get("column_count", 0),
                 "analysis": json.dumps(analysis),
+                **({"version_family_id": version_family_id, "parent_version_id": parent_version_id}
+                   if version_family_id else {}),
             }
         ).execute()
     except Exception as error:
@@ -456,7 +479,7 @@ def load_dataset_profile(dataset_id: str, user_id: str) -> tuple[dict, dict]:
     try:
         result = (
             supabase_admin.table("datasets")
-            .select("id, filename, storage_path, analysis, user_id")
+            .select("id, filename, storage_path, analysis, user_id, version_family_id, parent_version_id")
             .eq("id", dataset_id)
             .eq("user_id", user_id)
             .single()
@@ -488,8 +511,86 @@ def get_dataset(dataset_id: str, user=Depends(get_current_user)):
     return {
         "dataset_id": dataset["id"],
         "filename": dataset["filename"],
+        "parent_version_id": dataset.get("parent_version_id"),
         **analysis,
     }
+
+
+@router.get("/{dataset_id}/versions")
+def list_dataset_versions(dataset_id: uuid.UUID, user=Depends(get_current_user)):
+    dataset, _ = load_dataset_profile(str(dataset_id), user.id)
+    family = dataset.get("version_family_id") or dataset["id"]
+    try:
+        response = (supabase_admin.table("datasets")
+                    .select("id, filename, created_at, row_count, column_count, parent_version_id")
+                    .eq("user_id", user.id).or_(f"id.eq.{family},version_family_id.eq.{family}")
+                    .order("created_at", desc=True).limit(50).execute())
+        return {"versions": response.data or []}
+    except Exception as error:
+        raise HTTPException(502, "Could not load the dataset's versions.") from error
+
+
+def _compare_frames(previous: pd.DataFrame, current: pd.DataFrame) -> dict:
+    common = [column for column in previous if column in current]
+    added = removed = None
+    if common:
+        previous_rows, current_rows = (
+            Counter(pd.util.hash_pandas_object(frame[common].astype("string"), index=False))
+            for frame in (previous, current)
+        )
+        added, removed = sum((current_rows - previous_rows).values()), sum((previous_rows - current_rows).values())
+    metrics = []
+    for column in common:
+        if pd.api.types.is_numeric_dtype(previous[column]) and pd.api.types.is_numeric_dtype(current[column]):
+            before, after = (float(frame[column].sum()) for frame in (previous, current))
+            if all(math.isfinite(value) for value in (before, after, after - before)):
+                metrics.append({"column": column, "before": before, "after": after, "change": after - before})
+    return {
+        "previous_rows": len(previous), "current_rows": len(current), "rows_added": added, "rows_removed": removed,
+        "shared_columns": len(common), "columns_added": [column for column in current if column not in previous],
+        "columns_removed": [column for column in previous if column not in current],
+        "metrics": sorted(metrics, key=lambda item: abs(item["change"]), reverse=True)[:10],
+    }
+
+
+@router.get("/{dataset_id}/compare-version/{previous_id}")
+def compare_dataset_versions(dataset_id: uuid.UUID, previous_id: uuid.UUID, user=Depends(get_current_user)):
+    records = [load_dataset_profile(str(key), user.id)[0] for key in (dataset_id, previous_id)]
+    families = [record.get("version_family_id") or record["id"] for record in records]
+    if families[0] != families[1]:
+        raise HTTPException(422, "Choose versions from the same dataset.")
+    previous, current = (get_dataset_dataframe(str(key), user.id) for key in (previous_id, dataset_id))
+    return _compare_frames(previous, current)
+
+
+@router.get("/{dataset_id}/rows")
+def dataset_rows(dataset_id: uuid.UUID, offset: int = Query(0, ge=0, le=10_000_000),
+                 limit: int = Query(25, ge=1, le=50), user=Depends(get_current_user)):
+    record = get_dataset_record(str(dataset_id), user.id)
+    path = record["storage_path"]
+    if path.lower().endswith(STORED_DOCUMENT_EXTENSIONS):
+        raise HTTPException(400, "Choose a tabular dataset.")
+    try:
+        raw = supabase_admin.storage.from_(BUCKET_NAME).download(path)
+        if path.lower().endswith(".csv"):
+            with pd.read_csv(BytesIO(raw), iterator=True) as reader:
+                remaining = offset
+                while remaining:
+                    chunk = reader.get_chunk(min(remaining, 10_000))
+                    remaining -= len(chunk)
+                    if chunk.empty:
+                        break
+                page = reader.get_chunk(limit + 1) if not remaining else pd.DataFrame()
+        else:
+            page = read_tabular(path, raw, nrows=offset + limit + 1).iloc[offset:]
+    except StopIteration:
+        page = pd.DataFrame()
+    except Exception as error:
+        raise HTTPException(502, "Could not load this page of dataset rows.") from error
+    display = page.iloc[:limit, :40].astype("string").fillna("")
+    return {"columns": display.columns.tolist(),
+            "rows": [[value[:500] for value in row] for row in display.itertuples(index=False, name=None)],
+            "more": len(page) > limit, "column_count": len(page.columns)}
 
 
 def _workspace_prefix(user_id: str) -> str:

@@ -72,12 +72,12 @@ def generate_chart(
             raise ValueError("Bar chart needs a valid 'x' column")
         if y and y in df.columns:
             agg_func = {"sum": "sum", "mean": "mean", "count": "count", "median": "median"}.get(agg, "sum")
-            grouped = df.groupby(x)[y].agg(agg_func).sort_values(ascending=False).head(25)
+            grouped = df.groupby(df[x].astype("string"))[y].agg(agg_func).sort_values(ascending=False).head(25)
             fig.add_trace(go.Bar(x=grouped.index.astype(str), y=grouped.values, marker_color=ACCENT_COLORS[1]))
             fig.update_yaxes(title_text=f"{y} ({agg})")
             fig.update_layout(**_base_layout(title or f"{y} ({agg}) by {x}"))
         else:
-            counts = df[x].value_counts().head(25)
+            counts = df[x].astype("string").value_counts().head(25)
             fig.add_trace(go.Bar(x=counts.index.astype(str), y=counts.values, marker_color=ACCENT_COLORS[1]))
             fig.update_yaxes(title_text="Count")
             fig.update_layout(**_base_layout(title or f"Count by {x}"))
@@ -96,13 +96,14 @@ def generate_chart(
                 pass
             working = working.sort_values(x)
             fig.add_trace(
-                go.Scatter(x=working[x], y=working[y], mode="lines", line=dict(color=ACCENT_COLORS[2], width=2))
+                go.Scatter(x=working[x], y=working[y], customdata=working.index.tolist(), mode="lines+markers",
+                           marker=dict(size=4), line=dict(color=ACCENT_COLORS[2], width=2))
             )
             fig.update_xaxes(title_text=x)
         else:
-            working = working.reset_index()
             fig.add_trace(
-                go.Scatter(x=working.index, y=working[y], mode="lines", line=dict(color=ACCENT_COLORS[2], width=2))
+                go.Scatter(x=working.index, y=working[y], customdata=working.index.tolist(), mode="lines+markers",
+                           marker=dict(size=4), line=dict(color=ACCENT_COLORS[2], width=2))
             )
             fig.update_xaxes(title_text="Row index")
         fig.update_yaxes(title_text=y)
@@ -123,12 +124,12 @@ def generate_chart(
             x_vals = working[x]
             fig.update_xaxes(title_text=x)
         else:
-            working = working.reset_index()
             x_vals = working.index
             fig.update_xaxes(title_text="Row index")
         fig.add_trace(
             go.Scatter(
-                x=x_vals, y=working[y], mode="lines", fill="tozeroy",
+                x=x_vals, y=working[y], customdata=working.index.tolist(), mode="lines+markers",
+                marker=dict(size=4), fill="tozeroy",
                 line=dict(color=ACCENT_COLORS[2], width=2),
                 fillcolor="rgba(52, 211, 153, 0.25)",
             )
@@ -147,6 +148,7 @@ def generate_chart(
                     go.Scatter(
                         x=subset[x],
                         y=subset[y],
+                        customdata=subset.index.tolist(),
                         mode="markers",
                         name=str(cat),
                         marker=dict(color=ACCENT_COLORS[i % len(ACCENT_COLORS)], opacity=0.75, size=7),
@@ -155,7 +157,8 @@ def generate_chart(
         else:
             fig.add_trace(
                 go.Scatter(
-                    x=df[x], y=df[y], mode="markers", marker=dict(color=ACCENT_COLORS[0], opacity=0.75, size=7)
+                    x=df[x], y=df[y], customdata=df.index.tolist(), mode="markers",
+                    marker=dict(color=ACCENT_COLORS[0], opacity=0.75, size=7)
                 )
             )
         fig.update_xaxes(title_text=x)
@@ -166,10 +169,10 @@ def generate_chart(
         if not x or x not in df.columns:
             raise ValueError("Pie chart needs a valid 'x' column")
         if y and y in df.columns:
-            grouped = df.groupby(x)[y].sum().sort_values(ascending=False).head(12)
+            grouped = df.groupby(df[x].astype("string"))[y].sum().sort_values(ascending=False).head(12)
             labels, values = grouped.index.astype(str), grouped.values
         else:
-            counts = df[x].value_counts().head(12)
+            counts = df[x].astype("string").value_counts().head(12)
             labels, values = counts.index.astype(str), counts.values
         fig.add_trace(
             go.Pie(
