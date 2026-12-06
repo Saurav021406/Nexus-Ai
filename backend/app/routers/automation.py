@@ -18,7 +18,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.deps import get_current_user
+from app.deps import get_current_user, require_editor
 from app.services import approvals
 from app.services.windmill_client import (
     WindmillNotConfiguredError,
@@ -42,7 +42,7 @@ async def automation_status(user=Depends(get_current_user)):
     return {"windmill_configured": is_windmill_configured()}
 
 
-@router.post("/trigger")
+@router.post("/trigger", dependencies=[Depends(require_editor)])
 async def trigger_automation(payload: TriggerRequest, user=Depends(get_current_user)):
     approval = approvals.get_version(payload.approval_id, user.id)
     if not approval:
