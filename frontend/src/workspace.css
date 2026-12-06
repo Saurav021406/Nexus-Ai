@@ -1,4 +1,4 @@
-.nexus-app {
+.nexus-workspace.nexus-app {
   --nexus-ink: #f1f1f7;
   --nexus-muted: #a7adbf;
   --nexus-edge: #292d3a;
@@ -35,7 +35,7 @@
 }
 .nexus-app .nexus-top-action svg { width: 1rem; height: 1rem; }
 .nexus-app .nexus-top-action .nexus-unread { margin: 0; background: #302a49; color: #dcd3ff; }
-.nexus-app .nexus-utility, .nexus-app select { background-color: #1a1d28; color: var(--nexus-ink); }
+.nexus-app .nexus-utility, .nexus-app .nexus-language select { background-color: #1a1d28; color: var(--nexus-ink); }
 .nexus-app .nexus-utility:hover:not(:disabled) { background: #242837; border-color: #49465d; }
 .nexus-app .nexus-primary { background: var(--nexus-accent); color: #1e1833; }
 .nexus-app .nexus-primary:hover:not(:disabled) { background: #d5cfff; }
