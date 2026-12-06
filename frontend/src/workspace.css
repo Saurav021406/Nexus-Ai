@@ -233,6 +233,16 @@
   .nexus-app .nexus-avatar { flex-basis: 1.9rem; height: 1.9rem; }
 }
 
+@media (max-width: 22rem) {
+  body:has(.nexus-workspace.nexus-app) { min-width: 0; }
+  .nexus-app .nexus-topbar-inner { padding-inline: 0.5rem; }
+  .nexus-app .nexus-topbar-inner, .nexus-app .nexus-account-tools { gap: 0.28rem; }
+  .nexus-app .nexus-brand { font-size: 0.86rem; }
+  .nexus-app .nexus-mark { width: 1.75rem; height: 1.75rem; }
+  .nexus-app .nexus-top-action { min-width: 1.9rem; padding-inline: 0.35rem; }
+  .nexus-app .nexus-language select { padding-inline-end: 1.65rem; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nexus-app *, .nexus-app *::before, .nexus-app *::after { transition-duration: 0s; }
 }
