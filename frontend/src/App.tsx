@@ -65,7 +65,7 @@ function Workspace({ session, locale, setLocale }: {
 
   useEffect(() => {
     if ((role !== 'admin' && tab === 'team') ||
-      (role === 'viewer' && ['analysis', 'agent', 'automl', 'clean', 'presentations'].includes(tab))) {
+      (role === 'viewer' && ['analysis', 'agent', 'automl', 'clean', 'presentations', 'report-builder'].includes(tab))) {
       setTab('home')
     }
   }, [role, tab])

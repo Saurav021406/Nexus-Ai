@@ -28,6 +28,7 @@ declare module 'react-plotly.js/factory' {
 declare module 'plotly.js-cartesian-dist-min' {
   const Plotly: {
     downloadImage: (graphDiv: unknown, opts: Record<string, unknown>) => Promise<string>
+    toImage: (figure: unknown, opts: Record<string, unknown>) => Promise<string>
     [key: string]: unknown
   }
   export default Plotly

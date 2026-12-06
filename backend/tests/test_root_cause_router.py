@@ -47,6 +47,8 @@ def test_analyze_endpoint_finds_the_real_driver(monkeypatch):
     assert body["overall_change"] < 0
     assert body["top_contributors"][0]["segment_value"] == "West"
     assert body["business_summary"]["summary"] == "s"
+    assert body["comparison_evidence"]["before"]["total"]["value"] == body["overall_before"]
+    assert body["comparison_evidence"]["after"]["total"]["value"] == body["overall_after"]
 
 
 def test_comparison_returns_exact_numbers_without_a_working_model(monkeypatch):

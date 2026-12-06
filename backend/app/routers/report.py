@@ -12,6 +12,9 @@ until a version's approval_status is 'approved'.
 
 from __future__ import annotations
 
+import base64
+from datetime import datetime, timezone
+from io import BytesIO
 from typing import Any
 from urllib.parse import quote
 from uuid import UUID
@@ -19,15 +22,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
-from pydantic import BaseModel
+from PIL import Image
+from pydantic import BaseModel, Field, field_validator
 
 from app.agents.report import generate_report_content
 from app.deps import get_current_user, limit_analysis, require_editor
-from app.services.datasets import get_dataset_dataframe
+from app.services.datasets import get_dataset_dataframe, get_dataset_record
 from app.services.presentation import PPTX_MEDIA_TYPE, render_presentation
 from app.services.report_charts import generate_report_charts
 from app.services.report_render import render_docx, render_pdf
 from app.services import report_versions
+from app.services.rate_limiter import rate_limit
 
 router = APIRouter(prefix="/report", tags=["report"])
 
@@ -49,6 +54,32 @@ class RejectReportRequest(BaseModel):
 
 class ResubmitReportRequest(BaseModel):
     executive_summary: str
+
+
+class ComposedSection(BaseModel):
+    heading: str = Field(min_length=1, max_length=160)
+    body: str = Field(default="", max_length=3000)
+    image_base64: str | None = Field(default=None, max_length=450_000)
+
+    @field_validator("image_base64")
+    @classmethod
+    def validate_chart(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            with Image.open(BytesIO(base64.b64decode(value, validate=True)), formats=["PNG"]) as image:
+                if image.width * image.height > 2_000_000:
+                    raise ValueError("Chart image is too large.")
+                image.verify()
+        except (ValueError, OSError, Image.DecompressionBombError) as error:
+            raise ValueError("Provide a valid PNG chart.") from error
+        return value
+
+
+class ComposeReportRequest(BaseModel):
+    dataset_id: UUID
+    title: str = Field(min_length=1, max_length=120)
+    sections: list[ComposedSection] = Field(min_length=1, max_length=12)
 
 
 def _version_response(version: dict[str, Any]) -> dict[str, Any]:
@@ -105,6 +136,29 @@ async def get_versions(dataset_id: str, user=Depends(get_current_user)):
     # FIXED: Wrapped database call
     versions = await run_in_threadpool(report_versions.list_versions, dataset_id, user.id)
     return {"versions": [_version_response(v) for v in versions]}
+
+
+@router.post("/composed", dependencies=[Depends(rate_limit("compose_report", 10, 60))])
+def compose_report(payload: ComposeReportRequest, user=Depends(require_editor)):
+    dataset_id = str(payload.dataset_id)
+    dataset = get_dataset_record(dataset_id, user.id)
+    if not payload.title.strip() or any(not item.heading.strip() or not (item.body.strip() or item.image_base64)
+                                       for item in payload.sections):
+        raise HTTPException(422, "Enter a report title and include text or a chart in every item.")
+    if sum(len(item.image_base64 or "") for item in payload.sections) > 2_500_000:
+        raise HTTPException(413, "The report contains too many large charts. Remove a chart and retry.")
+    content = {
+        "title": payload.title.strip(), "subtitle": dataset["filename"], "filename": dataset["filename"],
+        "dataset_id": dataset_id, "primary_domain": "General",
+        "generated_at": datetime.now(timezone.utc).date().isoformat(),
+        "executive_summary": "", "key_metrics": [], "recommendation": "", "participating_agents": [],
+        "sections": [section.model_dump(exclude_none=True) for section in payload.sections],
+        "composed": True,
+    }
+    try:
+        return _version_response(report_versions.create_version(dataset_id, user.id, content))
+    except Exception as error:
+        raise HTTPException(502, "Could not save the report draft. Your items are still in the builder.") from error
 
 
 @router.get("/recent")

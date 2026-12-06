@@ -69,6 +69,7 @@ class RootCauseResult:
     direction: str
     period_before: dict[str, Any]
     period_after: dict[str, Any]
+    split_at: str
     overall_before: float
     overall_after: float
     overall_change: float
@@ -202,6 +203,7 @@ def analyze_root_cause(
         direction=direction,
         period_before={"start": str(min_date.date()), "end": str(before_df[date_column].max().date()), "n_rows": len(before_df)},
         period_after={"start": str(after_df[date_column].min().date()), "end": str(max_date.date()), "n_rows": len(after_df)},
+        split_at=midpoint.isoformat(),
         overall_before=round(overall_before, 4),
         overall_after=round(overall_after, 4),
         overall_change=round(overall_change, 4),

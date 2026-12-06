@@ -14,7 +14,7 @@ export type Calculation = {
   plan: {
     metric: MetricDefinition
     group_by: string | null
-    filters: Array<{ column: string; operator: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte'; value: string }>
+    filters: Array<{ column: string; operator: 'eq' | 'ne' | 'gt' | 'gte' | 'lt' | 'lte'; value: string; date_format?: string | null }>
     rank: 'highest' | 'lowest' | null
   }
   formula: string

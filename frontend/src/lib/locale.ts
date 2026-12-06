@@ -31,6 +31,7 @@ const en = {
   deckHelp: 'Use your notes to generate an editable PowerPoint deck.',
   generateDeck: 'Generate PowerPoint', generatingDeck: 'Generating slides…',
   metrics: 'Custom metrics',
+  'report-builder': 'Report builder',
 } as const
 
 type Labels = Record<keyof typeof en, string>
@@ -57,6 +58,7 @@ const hi: Labels = {
   deckHelp: 'अपने नोट्स से संपादन योग्य PowerPoint बनाएँ।',
   generateDeck: 'PowerPoint बनाएँ', generatingDeck: 'स्लाइड बन रही हैं…',
   metrics: 'कस्टम मेट्रिक',
+  'report-builder': 'रिपोर्ट बिल्डर',
 }
 
 const es: Labels = {
@@ -84,6 +86,7 @@ const es: Labels = {
   deckHelp: 'Usa tus notas para generar una presentación de PowerPoint editable.',
   generateDeck: 'Generar PowerPoint', generatingDeck: 'Generando diapositivas…',
   metrics: 'Métricas personalizadas',
+  'report-builder': 'Editor de informes',
 }
 
 export const labels: Record<Locale, Labels> = { en, hi, es }

@@ -161,7 +161,7 @@ async def chat_with_dataset(payload: ChatRequest, user=Depends(get_current_user)
         if document:
             raise HTTPException(400, "Verified calculations require a tabular dataset.")
         return await run_in_threadpool(_verified_calculation, payload, user.id)
-    cache_question = f"{user.id}:{payload.language}:{payload.question}"
+    cache_question = f"{user.id}:{payload.language}:{'doc' if document else 'table-v2'}:{payload.question}"
     if not payload.history:
         cached = await run_in_threadpool(get_cached_response, payload.dataset_id, cache_question)
         if cached is not None:
@@ -191,8 +191,8 @@ async def chat_with_dataset(payload: ChatRequest, user=Depends(get_current_user)
     return {**result, "cached": False}
 
 
-def _calculation_plan(payload: ChatRequest, dataframe) -> CalculationPlan:
-    question = payload.question.strip().rstrip("?.")
+def _exact_calculation_plan(question: str, dataframe) -> CalculationPlan | None:
+    question = question.strip().rstrip("?.")
     if re.fullmatch(
         r"(how many (rows|records)( in (this|the) (dataset|file))?|row count|count (rows|records))",
         question, flags=re.IGNORECASE,
@@ -213,7 +213,14 @@ def _calculation_plan(payload: ChatRequest, dataframe) -> CalculationPlan:
             measure, group_by = map(exact_column, grouped.groups())
             if measure and group_by:
                 return CalculationPlan(metric=MetricDefinition(operation=operation, column=measure), group_by=group_by)
+    return None
 
+
+def _calculation_plan(payload: ChatRequest, dataframe) -> CalculationPlan:
+    question = payload.question.strip().rstrip("?.")
+    exact = _exact_calculation_plan(question, dataframe)
+    if exact is not None:
+        return exact
     schema = [{"name": str(column), "type": str(dtype)} for column, dtype in dataframe.dtypes.items()]
     prompt = f"""Translate the dataset question into a calculation, without answering it.
 Return a JSON object with key "plan". Use null if you cannot identify the calculation accurately.
@@ -246,6 +253,10 @@ def _verified_calculation(payload: ChatRequest, user_id: str) -> dict:
             "es": "No pude verificar un cálculo. Prueba con «¿Cuántas filas hay?» o pide el promedio de una columna.",
         }
         return {**response, "answer": prompts[payload.language]}
+    return _run_verified_plan(dataframe, plan, payload.language)
+
+
+def _run_verified_plan(dataframe, plan: CalculationPlan, language: str) -> dict:
     try:
         calculation = run_calculation(dataframe, plan)
     except ValueError as error:
@@ -256,7 +267,7 @@ def _verified_calculation(payload: ChatRequest, user_id: str) -> dict:
         "en": "Here’s the calculation from your dataset.",
         "hi": "यह गणना आपके डेटासेट पर आधारित है।",
         "es": "Este es el cálculo con los datos del archivo.",
-    }[payload.language]
+    }[language]
     groups = calculation["groups"]
     first = groups[0] if plan.rank and groups else total
     if plan.rank and groups and first["value"] is not None:
@@ -267,11 +278,15 @@ def _verified_calculation(payload: ChatRequest, user_id: str) -> dict:
         answer = f"{labels}: {first['value']:.8g}{'%' if calculation['unit'] == 'percent' else ''}"
     elif not plan.group_by and total["value"] is not None:
         answer += f" {total['value']:.8g}{'%' if calculation['unit'] == 'percent' else ''}"
-    return {**response, "answer": answer, "calculation": calculation}
+    return {"sources": None, "consensus": None, "in_domain": True, "cached": False,
+            "answer": answer, "calculation": calculation}
 
 
 async def _chat_over_tabular(payload: ChatRequest, user_id: str, query: str) -> dict:
     dataframe = await run_in_threadpool(get_dataset_dataframe, payload.dataset_id, user_id)
+    plan = _exact_calculation_plan(query, dataframe)
+    if plan is not None:
+        return await run_in_threadpool(_run_verified_plan, dataframe, plan, payload.language)
     data_summary = build_data_summary(dataframe)
 
     # Domain Gate (Step 1): free, instant, no LLM call. Rejects questions

@@ -15,6 +15,8 @@ import CustomMetrics, { type SavedMetric } from './CustomMetrics'
 import QualityReview from './QualityReview'
 import WorkspaceNavigation, { type WorkspaceTool } from './WorkspaceNavigation'
 import WorkspaceHome, { type RecentReport } from './WorkspaceHome'
+import DataPreviewTable from './DataPreviewTable'
+import ReportBuilder, { emptyReportDraft, maxReportItems, type ReportDraft, type ReportItem } from './ReportBuilder'
 import { apiFetch } from '../lib/api'
 import { labels, locales, type Locale, type WorkspaceRole } from '../lib/locale'
 import { speak, useVoice } from '../lib/useVoice'
@@ -112,6 +114,7 @@ interface AgentTrace {
 }
 
 interface ReportSection {
+  image_base64?: string
   heading: string
   body?: string
   bullets?: string[]
@@ -129,7 +132,7 @@ interface ReportChart {
   image_base64: string
 }
 
-interface ReportContent {
+export interface ReportContent {
   title: string
   subtitle?: string
   dataset_id: string
@@ -150,6 +153,7 @@ interface ReportContent {
   id: string
   version_number: number
   rejection_reason?: string | null
+  composed?: boolean
 }
 
 interface ReportVersion extends ReportContent {
@@ -318,6 +322,7 @@ interface RootCauseSegmentContribution {
 }
 
 interface RootCauseResult {
+  comparison_evidence?: { before?: Calculation; after?: Calculation }
   metric_column: string
   date_column: string
   aggregation: string
@@ -485,9 +490,28 @@ interface VizGenerateResponse {
   interpreted: boolean
 }
 
-export type WorkspaceTab = 'home' | 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics'
+export type WorkspaceTab = 'home' | 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics' | 'report-builder'
 
-const resumableTabs: WorkspaceTab[] = ['profile', 'chat', 'analysis', 'agent', 'visualize', 'root-cause', 'eda', 'forecast', 'automl', 'clean', 'metrics', 'recommendations']
+const resumableTabs: WorkspaceTab[] = ['profile', 'chat', 'analysis', 'agent', 'visualize', 'root-cause', 'eda', 'forecast', 'automl', 'clean', 'metrics', 'recommendations', 'report-builder']
+
+interface SavedWorkspace {
+  saved_at: string
+  state: {
+    version: 1
+    tab: WorkspaceTab
+    messages: ChatMessage[]
+    question: string
+    verifyCalculation: boolean
+    chart: { type: string; x: string; y: string; request: string; result: VizGenerateResponse | null; dashboard: VizChart[] | null }
+    comparison: {
+      mode: 'dates' | 'groups' | null; metric: string; date: string
+      aggregation: 'sum' | 'mean'; direction: 'increase' | 'decrease'; segments: string[]
+    }
+    reportId: string | null
+    reportSummary: string | null
+    reportDraft: ReportDraft
+  }
+}
 
 interface UploadDatasetProps {
   activeTab: WorkspaceTab
@@ -680,6 +704,14 @@ export default function UploadDataset({
   const [verifyCalculation, setVerifyCalculation] = useState(false)
   const voice = useVoice(activeTab === 'chat', locales[locale].speech)
   const [result, setResult] = useState<AnalysisResult | null>(null)
+  const [reportDraft, setReportDraft] = useState<ReportDraft>(emptyReportDraft)
+  const [reportItemNotice, setReportItemNotice] = useState('')
+  const [recentWorkspace, setRecentWorkspace] = useState<{ id: string; filename: string } | null>(null)
+  const [workspaceSavedAt, setWorkspaceSavedAt] = useState<string | null>(null)
+  const [workspaceError, setWorkspaceError] = useState('')
+  const [workspaceSaving, setWorkspaceSaving] = useState(false)
+  const workspaceSave = useRef<AbortController | null>(null)
+  useEffect(() => () => workspaceSave.current?.abort(), [])
 
   const [detecting, setDetecting] = useState(false)
   const [domainError, setDomainError] = useState<string | null>(null)
@@ -716,6 +748,7 @@ export default function UploadDataset({
   const [question, setQuestion] = useState('')
   const [asking, setAsking] = useState(false)
   const chatRequest = useRef<AbortController | null>(null)
+  const retryVerification = useRef(false)
   const chatVisible = useRef(activeTab === 'chat')
   useEffect(() => { chatVisible.current = activeTab === 'chat' }, [activeTab])
   useEffect(() => () => chatRequest.current?.abort(), [])
@@ -915,6 +948,15 @@ export default function UploadDataset({
     if (result && resumableTabs.includes(activeTab)) lastTool.current = activeTab
   }, [activeTab, result])
 
+  useEffect(() => {
+    if (activeTab !== 'home') return
+    const controller = new AbortController()
+    apiFetch('/datasets/workspace/latest', { signal: controller.signal })
+      .then((entry) => { if (!controller.signal.aborted) setRecentWorkspace(entry) })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [activeTab])
+
   async function loadUsageStats() {
     setUsageLoading(true)
     setUsageError(null)
@@ -941,6 +983,14 @@ export default function UploadDataset({
   }, [activeTab])
 
   function loadImportedSource(data: AnalysisResult, nextTab: WorkspaceTab = 'profile') {
+    workspaceSave.current?.abort()
+    workspaceSave.current = null
+    setWorkspaceSaving(false)
+    setWorkspaceSavedAt(null)
+    setWorkspaceError('')
+    setReportDraft(emptyReportDraft)
+    setReportItemNotice('')
+    setVerifyCalculation(false)
     resetDownstreamState()
     setResult(data)
     setQuestion('')
@@ -950,26 +1000,95 @@ export default function UploadDataset({
     onTabChange(nextTab)
   }
 
+  async function saveWorkspace() {
+    if (!result || workspaceSave.current) return
+    const controller = new AbortController()
+    workspaceSave.current = controller
+    setWorkspaceSaving(true)
+    setWorkspaceError('')
+    const state: SavedWorkspace['state'] = {
+      version: 1, tab: lastTool.current, messages, question, verifyCalculation,
+      chart: { type: vizChartType, x: vizX, y: vizY, request: vizNlRequest, result: vizResult, dashboard: dashboardCharts },
+      comparison: {
+        mode: rootCauseMode, metric: rootCauseMetricColumn, date: rootCauseDateColumn,
+        aggregation: rootCauseAggregation, direction: rootCauseDirection, segments: rootCauseSegmentColumns,
+      },
+      reportId: reportContent?.id ?? null,
+      reportSummary: reportContent?.approval_status === 'rejected' ? reportContent.executive_summary : null,
+      reportDraft,
+    }
+    try {
+      const saved = await apiFetch(`/datasets/${result.dataset_id}/workspace`, {
+        method: 'PUT', body: JSON.stringify({ state }), signal: controller.signal,
+      })
+      if (!controller.signal.aborted) {
+        setWorkspaceSavedAt(saved.saved_at)
+        setRecentWorkspace({ id: result.dataset_id, filename: result.filename })
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setWorkspaceError((error as Error).message)
+    } finally {
+      if (workspaceSave.current === controller) {
+        workspaceSave.current = null
+        setWorkspaceSaving(false)
+      }
+    }
+  }
+
+  async function openWorkspace(id: string, reportId?: string) {
+    const current = result?.dataset_id === id
+    const [data, snapshot] = await Promise.all([
+      current ? result : apiFetch(`/datasets/${id}`) as Promise<AnalysisResult>,
+      current ? null : apiFetch(`/datasets/${id}/workspace`) as Promise<SavedWorkspace | null>,
+    ])
+    if (!data) return
+    const state = snapshot?.state?.version === 1 ? snapshot.state : null
+    const selectedReport = reportId ?? (canEdit ? state?.reportId : null)
+    const savedReport: ReportContent | null = selectedReport ? await apiFetch(`/report/versions/${selectedReport}`)
+      .catch((error: Error) => { if (reportId) throw error; return null }) : null
+    const restoredTab = state?.tab && resumableTabs.includes(state.tab) ? state.tab : 'profile'
+    const requestedTab = savedReport && reportId ? 'analysis' : current ? lastTool.current : restoredTab
+    const needsEditor = requestedTab === 'analysis' || requestedTab === 'report-builder'
+    const nextTab = (needsEditor && !canEdit) || (data.kind === 'document' && requestedTab !== 'chat' && requestedTab !== 'profile')
+      ? 'profile' : requestedTab
+    if (!current) loadImportedSource(data, nextTab)
+    else onTabChange(nextTab)
+
+    if (state) {
+      setMessages(Array.isArray(state.messages) ? state.messages : [])
+      setQuestion(state.question ?? '')
+      setVerifyCalculation(!!state.verifyCalculation)
+      setVizChartType(state.chart?.type ?? 'bar')
+      setVizX(state.chart?.x ?? '')
+      setVizY(state.chart?.y ?? '')
+      setVizNlRequest(state.chart?.request ?? '')
+      setVizResult(state.chart?.result ?? null)
+      setDashboardCharts(state.chart?.dashboard ?? null)
+      setRootCauseMode(state.comparison?.mode ?? null)
+      setRootCauseMetricColumn(state.comparison?.metric ?? '')
+      if (state.comparison?.date) setRootCauseDateColumn(state.comparison.date)
+      setRootCauseAggregation(state.comparison?.aggregation ?? 'sum')
+      setRootCauseDirection(state.comparison?.direction ?? 'decrease')
+      setRootCauseSegmentColumns(state.comparison?.segments ?? [])
+      if (Array.isArray(state.reportDraft?.items)) setReportDraft(state.reportDraft)
+      setWorkspaceSavedAt(snapshot?.saved_at ?? null)
+    }
+    if (savedReport?.dataset_id === id) {
+      const editing = !reportId && state?.reportSummary != null && savedReport.approval_status === 'rejected'
+      setReportContent(editing ? { ...savedReport, executive_summary: state!.reportSummary! } : savedReport)
+      setReportEditingSummary(editing)
+      setReportError(null)
+      setShowRejectForm(false)
+      setShowVersionHistory(false)
+    }
+  }
+
   async function openFromHome(id: string, report?: RecentReport) {
     if (homeOpening) return
     setHomeOpening(report?.id ?? id)
     setHomeError('')
     try {
-      const current = result?.dataset_id === id
-      const [data, savedReport] = await Promise.all([
-        current ? result : apiFetch(`/datasets/${id}`) as Promise<AnalysisResult>,
-        report ? apiFetch(`/report/versions/${report.id}`) as Promise<ReportContent> : null,
-      ])
-      const nextTab = report ? 'analysis' : current ? lastTool.current : 'profile'
-      if (!current && data) loadImportedSource(data, nextTab)
-      else onTabChange(nextTab)
-      if (savedReport) {
-        setReportContent(savedReport)
-        setReportError(null)
-        setReportEditingSummary(false)
-        setShowRejectForm(false)
-        setShowVersionHistory(false)
-      }
+      await openWorkspace(id, report?.id)
     } catch (error) {
       setHomeError((error as Error).message)
     } finally {
@@ -1345,14 +1464,14 @@ export default function UploadDataset({
     downloadTextFile(`${baseName}_chat_transcript.md`, lines.join('\n'))
   }
 
-  async function handleAskQuestion(e: React.FormEvent) {
-    e.preventDefault()
-    if (!result || !question.trim() || asking || voice.listening || chatRequest.current) return
+  async function askQuestion(text: string, history = messages, verified = verifyCalculation) {
+    if (!result || !text.trim() || asking || voice.listening || chatRequest.current) return
     const controller = new AbortController()
     chatRequest.current = controller
+    retryVerification.current = verified
 
-    const userMessage: ChatMessage = { role: 'user', content: question.trim() }
-    const nextMessages = [...messages, userMessage]
+    const userMessage: ChatMessage = { role: 'user', content: text.trim() }
+    const nextMessages = [...history, userMessage]
     setMessages(nextMessages)
     setQuestion('')
     setAsking(true)
@@ -1368,8 +1487,8 @@ export default function UploadDataset({
           dataset_id: result.dataset_id,
           question: userMessage.content,
           language: locale,
-          verify_calculation: result.kind !== 'document' && verifyCalculation,
-          history: nextMessages.slice(0, -1),
+          verify_calculation: result.kind !== 'document' && verified,
+          history: history.slice(-12).map(({ role, content }) => ({ role, content })),
         }),
       })
 
@@ -1968,15 +2087,9 @@ export default function UploadDataset({
 
   async function handleOpenDataset(id: string) {
     setOpeningId(id)
+    setHistoryError(null)
     try {
-      const headers = await authHeader()
-      const response = await fetch(`${API_BASE_URL}/datasets/${id}`, { headers })
-      if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}))
-        throw new Error(errBody.detail || `Could not open dataset (${response.status})`)
-      }
-      const data = await response.json()
-      loadImportedSource(data)
+      await openWorkspace(id)
     } catch (err) {
       setHistoryError((err as Error).message)
     } finally {
@@ -1996,6 +2109,11 @@ export default function UploadDataset({
       }
       setHistory((prev) => prev.filter((h) => h.id !== id))
       if (result?.dataset_id === id) {
+        workspaceSave.current?.abort()
+        workspaceSave.current = null
+        setWorkspaceSaving(false)
+        setWorkspaceSavedAt(null)
+        setWorkspaceError('')
         setResult(null)
         resetDownstreamState()
       }
@@ -2085,6 +2203,17 @@ export default function UploadDataset({
   const needsDataset = result ? undefined : 'datasetUnavailable'
   const needsTabular = result?.kind === 'document' ? 'datasetUnavailable' : needsDataset
   const needsEditing = canEdit ? undefined : 'readOnly'
+  const canBuildReport = canEdit && result && result.kind !== 'document'
+  function addToReport(item: Omit<ReportItem, 'id'>) {
+    if (!canBuildReport || reportDraft.items.length >= maxReportItems) return
+    setReportDraft((draft) => ({
+      title: draft.title || `${result.filename} report`.slice(0, 120),
+      items: [...draft.items, { ...item, id: crypto.randomUUID(),
+        heading: item.heading.slice(0, 160), body: item.body.slice(0, 3000) }],
+    }))
+    setReportItemNotice('Added to report.')
+  }
+
   const tabs: WorkspaceTool[] = [
     { id: 'home', group: 'primary' },
     { id: 'upload', group: 'primary' },
@@ -2102,6 +2231,7 @@ export default function UploadDataset({
     { id: 'recommendations', group: 'analysisTools', disabled: needsTabular },
     { id: 'agent', group: 'analysisTools', disabled: needsEditing ?? needsDataset },
     { id: 'presentations', group: 'createTools', disabled: needsEditing },
+    { id: 'report-builder', group: 'createTools', disabled: needsEditing ?? needsTabular },
     { id: 'meeting', group: 'createTools' },
     { id: 'email', group: 'createTools' },
     { id: 'monitoring', group: 'operationsTools' },
@@ -2117,16 +2247,32 @@ export default function UploadDataset({
       <div className="nexus-content">
         <header className="nexus-content-heading" data-home={activeTab === 'home'}>
           <h1 id="workspace-title" tabIndex={-1}>{t[activeTab]}</h1>
-          {(activeTab !== 'home' || result) && <div className="nexus-dataset" title={result?.filename}>
-            <span>{result ? t.activeDataset : t.noDataset}</span>
-            {result && <strong>{result.filename}</strong>}
+          {(activeTab !== 'home' || result) && <div className="nexus-workspace-actions">
+            <div className="nexus-dataset" title={result?.filename}>
+              <span>{result ? t.activeDataset : t.noDataset}</span>
+              {result && <strong>{result.filename}</strong>}
+            </div>
+            {result && <button type="button" className="nexus-utility" disabled={workspaceSaving}
+              onClick={() => void saveWorkspace()}>
+              {workspaceSaving ? 'Saving…' : 'Save analysis'}
+            </button>}
           </div>}
         </header>
+        {workspaceError && <p className="nexus-warning" role="alert">{workspaceError}</p>}
+        {workspaceSavedAt && !workspaceError && <p className="nexus-muted mt-2" role="status">
+          Last saved {new Date(workspaceSavedAt).toLocaleString(locale)}
+        </p>}
+        {reportItemNotice && canBuildReport && (activeTab === 'chat' || activeTab === 'visualize' || activeTab === 'root-cause') &&
+          <div className="nexus-workspace-actions mt-3">
+            <p className="nexus-muted" role="status">{reportItemNotice} {reportDraft.items.length} of {maxReportItems} items.</p>
+            <button type="button" className="nexus-utility" onClick={() => onTabChange('report-builder')}>{t['report-builder']}</button>
+          </div>}
 
         {activeTab === 'home' && <WorkspaceHome
           locale={locale}
           canEdit={canEdit}
           activeDataset={result}
+          savedWorkspace={recentWorkspace}
           datasets={history}
           datasetsLoading={historyLoading}
           datasetsError={historyError}
@@ -2153,6 +2299,16 @@ export default function UploadDataset({
 
         {activeTab === 'team' && role === 'admin' && <TeamAccess locale={locale} />}
         {canEdit && activeTab === 'presentations' && <Presentations locale={locale} />}
+        {canBuildReport && activeTab === 'report-builder' &&
+          <ReportBuilder key={result.dataset_id} datasetId={result.dataset_id} draft={reportDraft} onChange={setReportDraft}
+            onSave={(report) => {
+              setReportContent(report)
+              setReportEditingSummary(false)
+              setReportError(null)
+              setShowRejectForm(false)
+              setShowVersionHistory(false)
+              onTabChange('analysis')
+            }} />}
         {result && result.kind !== 'document' && activeTab === 'metrics' && (
           <CustomMetrics key={result.dataset_id} datasetId={result.dataset_id} columns={result.columns ?? []}
             saved={result.custom_metrics ?? []} locale={locale} canEdit={canEdit}
@@ -2244,30 +2400,9 @@ export default function UploadDataset({
 
           <div>
             <h3 className="text-sm font-medium mb-2 text-slate-400">Preview (first 10 rows)</h3>
-            <div className="rounded-xl border border-slate-800 overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-900 text-slate-400">
-                  <tr>
-                    {(result.columns ?? []).map((col) => (
-                      <th key={col.name} className="text-left p-2 whitespace-nowrap">
-                        {col.name}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {(result.preview_rows ?? []).map((row, i) => (
-                    <tr key={i} className="border-t border-slate-800">
-                      {(result.columns ?? []).map((col) => (
-                        <td key={col.name} className="p-2 whitespace-nowrap">
-                          {row[col.name]}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataPreviewTable key={result.dataset_id} label="Dataset preview"
+              columns={(result.columns ?? []).map((column) => column.name)}
+              rows={(result.preview_rows ?? []).map((row) => (result.columns ?? []).map((column) => row[column.name] ?? ''))} />
           </div>
         </div>
       )}
@@ -2347,7 +2482,7 @@ export default function UploadDataset({
                         disabled={reportGenerating}
                         className="rounded-lg bg-cyan-600 px-4 py-2 text-sm font-medium text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {reportGenerating ? 'Drafting report…' : 'Generate report'}
+                        {reportGenerating ? 'Drafting report…' : reportError ? 'Retry report generation' : 'Generate report'}
                       </button>
                     )}
                   </div>
@@ -2377,7 +2512,18 @@ export default function UploadDataset({
                         </div>
                       </div>
 
-                      {/* Editable executive summary */}
+                      {reportContent.composed && <div className="space-y-3">
+                        <h3 className="text-lg font-semibold">{reportContent.title}</h3>
+                        <ol className="grid gap-2">
+                          {reportContent.sections.map((section, index) => <li key={index} className="nexus-surface space-y-2 p-3">
+                            <h4 className="font-semibold">{section.heading}</h4>
+                            {section.body && <p className="whitespace-pre-wrap text-sm text-slate-300">{section.body}</p>}
+                            {section.image_base64 && <img className="w-full max-w-2xl rounded-lg"
+                              src={`data:image/png;base64,${section.image_base64}`} alt={section.heading} />}
+                          </li>)}
+                        </ol>
+                      </div>}
+                      {(!reportContent.composed || reportContent.executive_summary || reportContent.approval_status === 'rejected') &&
                       <div className="rounded-lg bg-slate-950/60 p-3">
                         <div className="mb-1 flex items-center justify-between">
                           <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -2405,7 +2551,7 @@ export default function UploadDataset({
                         ) : (
                           <p className="text-sm text-slate-200">{reportContent.executive_summary}</p>
                         )}
-                      </div>
+                      </div>}
 
                       {/* Agent discussion panel */}
                       {reportContent.agent_collaboration_narrative && (
@@ -3114,6 +3260,19 @@ export default function UploadDataset({
                 >
                   {msg.content}
                   {msg.calculation && <CalculationEvidence data={msg.calculation} datasetId={result.dataset_id} locale={locale} />}
+                  {msg.role === 'assistant' && result.kind !== 'document' && !msg.calculation && messages[i - 1]?.role === 'user' &&
+                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                      <span>AI summary</span>
+                      <button type="button" className="nexus-utility" disabled={asking}
+                        onClick={() => void askQuestion(messages[i - 1].content, messages, true)}>Verify calculation</button>
+                    </div>}
+                  {msg.role === 'assistant' && canBuildReport && <button type="button" className="nexus-utility mt-2"
+                    disabled={reportDraft.items.length >= maxReportItems}
+                    onClick={() => addToReport({
+                      heading: messages[i - 1]?.content ?? 'Dataset finding',
+                      body: msg.calculation ? `${msg.content}\nCalculation: ${msg.calculation.formula}\nRows used: ${msg.calculation.total.used_rows}`
+                        : `AI summary\n${msg.content}`,
+                    })}>Add to report</button>}
                   {msg.role === 'assistant' && 'speechSynthesis' in window && (
                     <button className="ml-2 text-xs font-medium text-cyan-300" type="button"
                       onClick={() => speak(msg.content, locales[msg.locale ?? locale].speech)}>{t.read}</button>
@@ -3180,7 +3339,7 @@ export default function UploadDataset({
               <div ref={chatEndRef} />
             </div>
 
-            <form onSubmit={handleAskQuestion} className="border-t border-slate-800 p-3 flex flex-wrap gap-2">
+            <form onSubmit={(event) => { event.preventDefault(); void askQuestion(question) }} className="border-t border-slate-800 p-3 flex flex-wrap gap-2">
               <input
                 type="text"
                 value={question}
@@ -3211,7 +3370,11 @@ export default function UploadDataset({
             </form>
           </div>
 
-          {chatError && <ErrorBanner message={chatError} />}
+          {chatError && <div className="space-y-2">
+            <ErrorBanner message={chatError} />
+            {messages[messages.length - 1]?.role === 'user' && <button type="button" className="nexus-utility" disabled={asking}
+              onClick={() => void askQuestion(messages[messages.length - 1].content, messages.slice(0, -1), retryVerification.current)}>Retry question</button>}
+          </div>}
         </div>
       )}
 
@@ -4189,6 +4352,23 @@ export default function UploadDataset({
                 />
               </div>
 
+              {rootCauseResult.comparison_evidence?.before && rootCauseResult.comparison_evidence?.after &&
+                <details className="nexus-surface space-y-3 p-3">
+                  <summary className="cursor-pointer font-semibold">Compare supporting rows</summary>
+                  <div className="grid min-w-0 gap-3 lg:grid-cols-2">
+                    <div className="min-w-0">
+                      <p className="text-sm">Before</p>
+                      <CalculationEvidence key={`${rootCauseResult.period_before.start}-${rootCauseResult.metric_column}`}
+                        data={rootCauseResult.comparison_evidence.before} datasetId={result.dataset_id} locale={locale} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm">After</p>
+                      <CalculationEvidence key={`${rootCauseResult.period_after.start}-${rootCauseResult.metric_column}`}
+                        data={rootCauseResult.comparison_evidence.after} datasetId={result.dataset_id} locale={locale} />
+                    </div>
+                  </div>
+                </details>}
+
               {rootCauseResult.warnings.length > 0 && (
                 <div className="rounded-xl border border-amber-800 bg-amber-950/30 p-4">
                   <ul className="list-inside list-disc text-sm text-amber-200/90">
@@ -4243,6 +4423,17 @@ export default function UploadDataset({
                 {rootCauseResult.business_summary.recommendation && (
                   <p className="text-sm text-indigo-300">{rootCauseResult.business_summary.recommendation}</p>
                 )}
+                {canBuildReport && <button type="button" className="nexus-utility"
+                  disabled={reportDraft.items.length >= maxReportItems}
+                  onClick={() => addToReport({
+                    heading: `${rootCauseResult.metric_column} period comparison`,
+                    body: [
+                      `${rootCauseResult.period_before.start} to ${rootCauseResult.period_before.end}: ${rootCauseResult.overall_before}`,
+                      `${rootCauseResult.period_after.start} to ${rootCauseResult.period_after.end}: ${rootCauseResult.overall_after}`,
+                      `Change: ${rootCauseResult.overall_change}`,
+                      rootCauseResult.business_summary.summary,
+                    ].join('\n'),
+                  })}>Add to report</button>}
               </div>
             </div>
           )}
@@ -4674,6 +4865,9 @@ export default function UploadDataset({
                     className="rounded-lg border border-slate-800"
                   />
                   {chart.insight && <p className="text-sm text-slate-300">{chart.insight}</p>}
+                  {canBuildReport && <button type="button" className="nexus-utility mr-2"
+                    disabled={reportDraft.items.length >= maxReportItems}
+                    onClick={() => addToReport({ heading: chart.title || 'Dataset chart', body: chart.insight ?? '', figure: chart.figure })}>Add to report</button>}
                   <button
                     onClick={() => handleShareChart(chart, `result-${i}`)}
                     className="text-xs text-slate-400 hover:text-slate-200"
@@ -4717,6 +4911,9 @@ export default function UploadDataset({
                       style={{ width: '100%', height: '340px' }}
                     />
                     {chart.insight && <p className="text-xs text-slate-400 px-1">{chart.insight}</p>}
+                    {canBuildReport && <button type="button" className="nexus-utility mr-2"
+                      disabled={reportDraft.items.length >= maxReportItems}
+                      onClick={() => addToReport({ heading: chart.title || 'Dataset chart', body: chart.insight ?? '', figure: chart.figure })}>Add to report</button>}
                     <button
                       onClick={() => handleShareChart(chart, `dash-${i}`)}
                       className="text-xs text-slate-500 hover:text-slate-300 px-1"

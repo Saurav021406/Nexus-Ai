@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 from typing import Any
+from xml.sax.saxutils import escape
 
 from docx import Document
 from docx.shared import Pt, RGBColor, Inches
@@ -82,8 +83,8 @@ def _cover_page(report: dict[str, Any], styles) -> list:
         spaceBefore=6,
     )
 
-    cover.append(Paragraph(report.get("title", "Nexus AI Analysis Report"), cover_title_style))
-    cover.append(Paragraph(report.get("subtitle", report.get("filename", "")), cover_subtitle_style))
+    cover.append(Paragraph(escape(report.get("title", "Nexus AI Analysis Report")), cover_title_style))
+    cover.append(Paragraph(escape(report.get("subtitle", report.get("filename", ""))), cover_subtitle_style))
     cover.append(Spacer(1, 0.3 * inch))
     cover.append(
         Paragraph(
@@ -101,7 +102,7 @@ def _cover_page(report: dict[str, Any], styles) -> list:
         )
     cover.append(Spacer(1, 1.5 * inch))
     cover.append(
-        Paragraph("An AI-generated, multi-agent analysis report", cover_meta_style)
+        Paragraph("Analysis report" if report.get("composed") else "An AI-generated, multi-agent analysis report", cover_meta_style)
     )
     cover.append(PageBreak())
     return cover
@@ -139,7 +140,7 @@ def render_pdf(report: dict[str, Any]) -> bytes:
     story.extend(_cover_page(report, styles))
 
     story.append(Paragraph("Executive Summary", heading_style))
-    story.append(Paragraph(report.get("executive_summary", ""), body_style))
+    story.append(Paragraph(escape(report.get("executive_summary", "")), body_style))
 
     if report.get("agent_collaboration_narrative"):
         story.append(Paragraph("How the Agents Reached This Conclusion", heading_style))
@@ -212,9 +213,9 @@ def render_pdf(report: dict[str, Any]) -> bytes:
         story.append(Paragraph(report["recommendation"], body_style))
 
     for section in report.get("sections", []):
-        story.append(Paragraph(section["heading"], heading_style))
+        story.append(Paragraph(escape(section["heading"]), heading_style))
         if section.get("body"):
-            story.append(Paragraph(section["body"], body_style))
+            story.append(Paragraph(escape(section["body"]).replace("\n", "<br/>"), body_style))
         if section.get("bullets"):
             story.append(
                 ListFlowable(
@@ -225,6 +226,10 @@ def render_pdf(report: dict[str, Any]) -> bytes:
         if section.get("recommendation"):
             story.append(Spacer(1, 4))
             story.append(Paragraph(f"<b>Recommendation:</b> {section['recommendation']}", body_style))
+        if section.get("image_base64"):
+            image = Image(io.BytesIO(base64.b64decode(section["image_base64"])), width=5.5 * inch, height=3.4 * inch, kind="proportional")
+            image.hAlign = "CENTER"
+            story.append(image)
 
     charts = report.get("charts", [])
     if charts:
@@ -365,6 +370,8 @@ def render_docx(report: dict[str, Any]) -> bytes:
             p = document.add_paragraph()
             p.add_run("Recommendation: ").bold = True
             p.add_run(section["recommendation"])
+        if section.get("image_base64"):
+            document.add_picture(io.BytesIO(base64.b64decode(section["image_base64"])), width=Inches(5.5))
 
     charts = report.get("charts", [])
     if charts:

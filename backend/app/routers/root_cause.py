@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from app.deps import get_current_user
 from app.routers.metrics import resolve_metric
 from app.services import group_comparison, root_cause
-from app.services.calculations import MetricDefinition, compare_metric
+from app.services.calculations import CalculationFilter, CalculationPlan, MetricDefinition, compare_metric, run_calculation
 from app.services.date_columns import DateFormat
 from app.services.datasets import get_dataset_dataframe
 
@@ -124,6 +124,21 @@ async def analyze_root_cause(payload: RootCauseRequest, user=Depends(get_current
         except (RuntimeError, ValueError):
             pass
 
+        evidence = {}
+        for period, operator in (("before", "lt"), ("after", "gte")):
+            try:
+                plan = CalculationPlan(
+                    metric=MetricDefinition(operation=result.aggregation, column=result.metric_column),
+                    filters=[CalculationFilter(
+                        column=result.date_column, operator=operator, value=result.split_at,
+                        date_format=payload.date_format or "auto",
+                    )],
+                )
+                evidence[period] = run_calculation(dataframe, plan)
+            except ValueError:
+                # The original analysis remains available for inputs without compatible evidence.
+                break
+
         return {
             "metric_column": result.metric_column,
             "date_column": result.date_column,
@@ -149,6 +164,7 @@ async def analyze_root_cause(payload: RootCauseRequest, user=Depends(get_current
             ],
             "warnings": result.warnings,
             "business_summary": business_summary,
+            "comparison_evidence": evidence,
         }
 
     return await run_in_threadpool(_run)

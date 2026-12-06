@@ -2,15 +2,16 @@ import json
 import math
 import uuid
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from threading import Lock
 
 import pandas as pd
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
+from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.deps import get_current_user, require_editor
-from app.services.datasets import get_dataset_dataframe
+from app.services.datasets import get_dataset_dataframe, get_dataset_record
 from app.services.date_columns import DateFormat, inspect_date_column
 from app.services.document_chunks import delete_document_chunks, ingest_document_chunks
 from app.services.document_extraction import ExtractionError, extract_document_text
@@ -38,8 +39,20 @@ class SignedDatasetUpload(BaseModel):
     size_bytes: int = Field(gt=0, le=MAX_FILE_SIZE_MB * 1024 * 1024)
 
 
+class DateColumnChoice(BaseModel):
+    column: str
+    format: DateFormat
+
+
+class ImportOptions(BaseModel):
+    sheet: str | None = Field(default=None, max_length=100)
+    numeric_columns: list[str] = Field(default_factory=list, max_length=100)
+    date: DateColumnChoice | None = None
+
+
 class CompleteDatasetUpload(SignedDatasetUpload):
     upload_id: uuid.UUID
+    options: ImportOptions | None = None
 
 
 def _validate_file_extension(filename: str | None) -> None:
@@ -93,21 +106,108 @@ def complete_dataset_upload(payload: CompleteDatasetUpload, user=Depends(require
     )
     if existing:
         return {"dataset_id": dataset_id, "filename": existing[0]["filename"], **json.loads(existing[0]["analysis"])}
+    bucket, path, raw_bytes = _pending_file(payload, user.id)
+    result = process_upload(payload.filename, raw_bytes, user.id, dataset_id=dataset_id, options=payload.options)
+    try:
+        bucket.remove([path])
+    except Exception:
+        pass
+    return result
+
+
+def _pending_file(payload: CompleteDatasetUpload, user_id: str):
     bucket = supabase_admin.storage.from_(BUCKET_NAME)
-    path = f"{_upload_prefix(user.id)}/{dataset_id}"
+    path = f"{_upload_prefix(user_id)}/{payload.upload_id}"
     try:
         raw_bytes = bucket.download(path)
     except Exception as error:
         raise HTTPException(400, "The uploaded file was not found. Upload it again.") from error
     if len(raw_bytes) != payload.size_bytes:
         raise HTTPException(400, "The uploaded file has a different size. Upload it again.")
-    result = process_upload(payload.filename, raw_bytes, user.id, dataset_id=dataset_id)
+    return bucket, path, raw_bytes
+
+
+def _form_options(value: str | None) -> ImportOptions | None:
+    if not value:
+        return None
     try:
-        bucket.remove([path])
-    except Exception:
-        # The dataset is saved. Keep retrying safe even if cleanup is deferred.
-        pass
-    return result
+        return ImportOptions.model_validate_json(value)
+    except ValueError as error:
+        raise HTTPException(422, "Check the import options and try again.") from error
+
+
+def _review_table(filename: str, raw: bytes, options: ImportOptions, *, preview: bool = False):
+    if not filename.lower().endswith(TABULAR_EXTENSIONS):
+        raise HTTPException(400, "Review is available for CSV, Excel, and JSON.")
+    is_excel = filename.lower().endswith((".xlsx", ".xls"))
+    if options.sheet is not None and not is_excel:
+        raise HTTPException(422, "Only Excel files have sheets.")
+    try:
+        sheets = []
+        if is_excel and preview:
+            with pd.ExcelFile(BytesIO(raw)) as workbook:
+                sheets = workbook.sheet_names
+                frame = workbook.parse(sheet_name=options.sheet if options.sheet is not None else 0, nrows=8)
+        else:
+            frame = read_tabular(filename, raw, sheet=options.sheet if options.sheet is not None else 0,
+                                 nrows=8 if preview else None)
+    except Exception as error:
+        raise HTTPException(400, "Could not read the file or selected sheet.") from error
+
+    if options.date and options.date.column in options.numeric_columns:
+        raise HTTPException(422, "A column cannot be mapped as both a number and a date.")
+    for column in dict.fromkeys(options.numeric_columns):
+        if column not in frame.columns:
+            raise HTTPException(422, f"Column {column} was not found.")
+        source = frame[column].astype("string").str.strip()
+        cleaned = source.str.replace(r"^[₹$€£]\s*", "", regex=True)
+        grouped = cleaned.str.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?", na=False)
+        cleaned = cleaned.mask(grouped, cleaned.str.replace(",", "", regex=False))
+        converted = pd.to_numeric(cleaned, errors="coerce")
+        provided = source.notna() & source.ne("")
+        bad = provided & (converted.isna() | converted.isin([float("inf"), float("-inf")]))
+        if bad.any():
+            raise HTTPException(422, f"Column {column} contains {int(bad.sum())} value(s) that cannot be read as numbers.")
+        frame[column] = converted
+
+    mapping = None
+    if options.date is not None:
+        try:
+            mapping = inspect_date_column(frame, options.date.column, options.date.format)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if not preview and (mapping["distinct_dates"] < 2 or mapping["parsed_rows"] != mapping["nonblank_rows"]):
+            raise HTTPException(422, "Choose a date format that reads every nonblank value and at least two distinct dates.")
+    return frame, sheets, mapping
+
+
+def _review_response(filename: str, raw: bytes, options: ImportOptions | None):
+    frame, sheets, mapping = _review_table(filename, raw, options or ImportOptions(), preview=True)
+    preview = frame.iloc[:, :80].astype("string").fillna("")
+    return {
+        "sheets": sheets, "sheet": (options and options.sheet) or (sheets[0] if sheets else None),
+        "columns": [{"name": str(name), "dtype": _dtype_to_simple(dtype)} for name, dtype in frame.dtypes.iloc[:80].items()],
+        "column_count": len(frame.columns),
+        "rows": [[cell[:240] for cell in row] for row in preview.itertuples(index=False, name=None)],
+        "date_mapping": mapping,
+    }
+
+
+@router.post("/upload/review", dependencies=[Depends(rate_limit("dataset_import_review", 24, 60))])
+async def review_dataset_file(
+    file: UploadFile = File(...), options: str | None = Form(None), user=Depends(require_editor),
+):
+    raw = await file.read(MAX_FILE_SIZE_MB * 1024 * 1024 + 1)
+    if not file.filename or not raw or len(raw) > MAX_FILE_SIZE_MB * 1024 * 1024:
+        raise HTTPException(400, "Choose a readable file within the upload limit.")
+    return await run_in_threadpool(_review_response, file.filename, raw, _form_options(options))
+
+
+@router.post("/upload/review-signed", dependencies=[Depends(rate_limit("dataset_import_review", 24, 60))])
+def review_signed_dataset(payload: CompleteDatasetUpload, user=Depends(require_editor)):
+    _validate_file_extension(payload.filename)
+    _, _, raw = _pending_file(payload, user.id)
+    return _review_response(payload.filename, raw, payload.options)
 
 
 def _dtype_to_simple(dtype) -> str:
@@ -142,7 +242,7 @@ def analyze_csv(df: pd.DataFrame) -> dict:
             }
         columns_info.append(col_info)
 
-    preview = df.head(10).fillna("").astype(str).to_dict(orient="records")
+    preview = df.head(10).astype("string").fillna("").to_dict(orient="records")
 
     return {
         "row_count": len(df),
@@ -155,6 +255,7 @@ def analyze_csv(df: pd.DataFrame) -> dict:
 @router.post("/upload", dependencies=[Depends(rate_limit("dataset_upload", 10, 60))])
 async def upload_dataset(
     file: UploadFile = File(...),
+    options: str | None = Form(None),
     user=Depends(require_editor),
 ):
     _validate_file_extension(file.filename)
@@ -169,12 +270,24 @@ async def upload_dataset(
             status_code=400, detail=f"File too large ({size_mb:.1f}MB). Max is {MAX_FILE_SIZE_MB}MB."
         )
 
-    return await run_in_threadpool(process_upload, file.filename, raw_bytes, user.id)
+    return await run_in_threadpool(process_upload, file.filename, raw_bytes, user.id, options=_form_options(options))
 
 
-def process_upload(filename: str, raw_bytes: bytes, user_id: str, *, dataset_id: str | None = None) -> dict:
+def process_upload(
+    filename: str, raw_bytes: bytes, user_id: str, *, dataset_id: str | None = None,
+    options: ImportOptions | None = None,
+) -> dict:
     stored_filename = filename
-    if filename.lower().endswith(".zip"):
+    if options and (options.sheet is not None or options.numeric_columns or options.date):
+        frame, _, mapping = _review_table(filename, raw_bytes, options)
+        if options.sheet is not None or options.numeric_columns:
+            stored_filename = filename + ".nexus-table.json"
+            raw_bytes = frame.to_json(orient="table", date_format="iso", index=False, double_precision=15).encode("utf-8")
+            frame = read_tabular(stored_filename, raw_bytes)
+        analysis = profile_dataframe(frame)
+        if mapping:
+            analysis["date_mapping"] = mapping
+    elif filename.lower().endswith(".zip"):
         try:
             dataframe, extraction = read_archive(raw_bytes)
         except (ValueError, OSError, RecursionError) as error:
@@ -379,9 +492,71 @@ def get_dataset(dataset_id: str, user=Depends(get_current_user)):
     }
 
 
-class DateColumnChoice(BaseModel):
-    column: str
-    format: DateFormat
+def _workspace_prefix(user_id: str) -> str:
+    return f"{user_id}/saved-analyses"
+
+
+def _workspace_path(user_id: str, dataset_id: str) -> str:
+    return f"{_workspace_prefix(user_id)}/{dataset_id}.json"
+
+
+@router.get("/workspace/latest")
+def latest_workspace(user=Depends(get_current_user)):
+    try:
+        entries = supabase_admin.storage.from_(BUCKET_NAME).list(
+            _workspace_prefix(user.id), {"limit": 5, "sortBy": {"column": "updated_at", "order": "desc"}},
+        )
+    except Exception as error:
+        raise HTTPException(502, "Could not load the latest saved analysis.") from error
+    for entry in entries:
+        try:
+            name = entry["name"]
+            if not name.endswith(".json"):
+                continue
+            dataset_id = str(uuid.UUID(name[:-5]))
+            dataset = get_dataset_record(dataset_id, user.id)
+            return {"id": dataset_id, "filename": dataset["filename"]}
+        except (KeyError, ValueError, HTTPException):
+            continue
+    return None
+
+
+class WorkspaceSnapshot(BaseModel):
+    state: dict
+
+
+@router.get("/{dataset_id}/workspace")
+def read_workspace(dataset_id: uuid.UUID, user=Depends(get_current_user)):
+    key = str(dataset_id)
+    get_dataset_record(key, user.id)
+    bucket = supabase_admin.storage.from_(BUCKET_NAME)
+    try:
+        entries = bucket.list(_workspace_prefix(user.id), {"search": f"{key}.json", "limit": 2})
+        if not any(item.get("name") == f"{key}.json" for item in entries):
+            return None
+        return json.loads(bucket.download(_workspace_path(user.id, key)))
+    except Exception as error:
+        raise HTTPException(502, "Could not load this saved analysis. Try again.") from error
+
+
+@router.put("/{dataset_id}/workspace", dependencies=[Depends(rate_limit("save_workspace", 30, 60))])
+def save_workspace(dataset_id: uuid.UUID, payload: WorkspaceSnapshot, user=Depends(get_current_user)):
+    key = str(dataset_id)
+    get_dataset_record(key, user.id)
+    snapshot = {"state": payload.state, "saved_at": datetime.now(timezone.utc).isoformat()}
+    try:
+        encoded = json.dumps(snapshot, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (ValueError, UnicodeError) as error:
+        raise HTTPException(422, "This analysis contains values that cannot be saved.") from error
+    if len(encoded) > 2_000_000:
+        raise HTTPException(413, "This analysis exceeds 2 MB. Remove a large chart or report item and retry.")
+    try:
+        supabase_admin.storage.from_(BUCKET_NAME).upload(
+            _workspace_path(user.id, key), encoded, {"content-type": "application/json", "upsert": "true"},
+        )
+    except Exception as error:
+        raise HTTPException(502, "Could not save your analysis. Try again.") from error
+    return {"saved_at": snapshot["saved_at"]}
 
 
 class DateColumnUpdate(BaseModel):
@@ -463,7 +638,7 @@ async def delete_dataset(dataset_id: str, user=Depends(require_editor)):
         raise HTTPException(status_code=404, detail="Dataset not found")
 
     try:
-        supabase_admin.storage.from_(BUCKET_NAME).remove([dataset["storage_path"]])
+        supabase_admin.storage.from_(BUCKET_NAME).remove([dataset["storage_path"], _workspace_path(user.id, dataset_id)])
     except Exception as e:
         print(f"Warning: could not delete storage file: {e}")
 

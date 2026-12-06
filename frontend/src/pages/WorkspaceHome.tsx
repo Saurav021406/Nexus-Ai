@@ -43,6 +43,7 @@ interface Props {
   locale: Locale
   canEdit: boolean
   activeDataset: { dataset_id: string; filename: string } | null
+  savedWorkspace: { id: string; filename: string } | null
   datasets: { id: string; filename: string; created_at: string }[]
   datasetsLoading: boolean
   datasetsError: string | null
@@ -55,7 +56,7 @@ interface Props {
 }
 
 export default function WorkspaceHome({
-  locale, canEdit, activeDataset, datasets, datasetsLoading, datasetsError, opening, actionError,
+  locale, canEdit, activeDataset, savedWorkspace, datasets, datasetsLoading, datasetsError, opening, actionError,
   onImport, onHistory, onRefreshDatasets, onOpen,
 }: Props) {
   const t = copy[locale]
@@ -63,7 +64,7 @@ export default function WorkspaceHome({
   const [reportsLoading, setReportsLoading] = useState(canEdit)
   const [reportsError, setReportsError] = useState('')
   const [reload, setReload] = useState(0)
-  const recent = activeDataset ? { id: activeDataset.dataset_id, filename: activeDataset.filename } : datasets[0]
+  const recent = activeDataset ? { id: activeDataset.dataset_id, filename: activeDataset.filename } : savedWorkspace ?? datasets[0]
   const formatDate = new Intl.DateTimeFormat(locales[locale].speech, { month: 'short', day: 'numeric', year: 'numeric' })
 
   useEffect(() => {

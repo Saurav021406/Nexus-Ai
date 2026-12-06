@@ -29,15 +29,20 @@ def records_dataframe(records: object) -> pd.DataFrame:
     return dataframe
 
 
-def read_tabular(filename: str, data: bytes) -> pd.DataFrame:
+def read_tabular(
+    filename: str, data: bytes, *, sheet: str | int = 0, nrows: int | None = None
+) -> pd.DataFrame:
+    if filename.lower().endswith(".nexus-table.json"):
+        frame = pd.read_json(io.BytesIO(data), orient="table")
+        return frame.head(nrows) if nrows is not None else frame
     if filename.lower().endswith(".json"):
         records = json.loads(data)
         if isinstance(records, dict):
             records = records.get("records", [records])
-        return records_dataframe(records)
+        return records_dataframe(records[:nrows] if isinstance(records, list) and nrows is not None else records)
     if filename.lower().endswith((".xlsx", ".xls")):
-        return pd.read_excel(io.BytesIO(data))
-    return pd.read_csv(io.BytesIO(data))
+        return pd.read_excel(io.BytesIO(data), sheet_name=sheet, nrows=nrows)
+    return pd.read_csv(io.BytesIO(data), nrows=nrows)
 
 
 def read_archive(raw: bytes) -> tuple[pd.DataFrame | None, dict | None]:

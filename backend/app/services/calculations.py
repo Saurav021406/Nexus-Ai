@@ -10,6 +10,7 @@ from typing import Literal
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.services.date_columns import DateFormat
 
 MAX_GROUPS = 100
 EVIDENCE_PAGE_SIZE = 20
@@ -22,6 +23,7 @@ class CalculationFilter(BaseModel):
     column: str
     operator: Literal["eq", "ne", "gt", "gte", "lt", "lte"]
     value: str = Field(max_length=500)
+    date_format: DateFormat | Literal["auto"] | None = None
 
 
 class MetricDefinition(BaseModel):
@@ -103,6 +105,17 @@ def _numeric(series: pd.Series) -> pd.Series:
 
 def _filter(frame: pd.DataFrame, condition: CalculationFilter) -> pd.Series:
     series = _column(frame, condition.column)
+    comparison = {"gte": "ge", "lte": "le"}.get(condition.operator, condition.operator)
+    if condition.date_format:
+        format_string = None if condition.date_format == "auto" else condition.date_format
+        dates = pd.to_datetime(series, format=format_string, errors="coerce", utc=True)
+        try:
+            boundary = pd.to_datetime(condition.value, format="ISO8601", utc=True)
+        except ValueError as error:
+            raise ValueError(f"The date filter for '{condition.column}' requires an ISO date.") from error
+        if pd.isna(boundary):
+            raise ValueError(f"The date filter for '{condition.column}' requires an ISO date.")
+        return (getattr(dates, comparison)(boundary) & dates.notna()).fillna(False)
     if condition.operator in ("eq", "ne") and (
         not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(series)
     ):
@@ -116,7 +129,7 @@ def _filter(frame: pd.DataFrame, condition: CalculationFilter) -> pd.Series:
         raise ValueError(f"The filter for '{condition.column}' requires a number.") from error
     if not math.isfinite(value):
         raise ValueError("Filter values must be finite.")
-    return (getattr(values, condition.operator)(value) & values.notna()).fillna(False)
+    return (getattr(values, comparison)(value) & values.notna()).fillna(False)
 
 
 @dataclass

@@ -3,7 +3,7 @@ import { apiFetch } from '../lib/api'
 import { labels, type Locale } from '../lib/locale'
 import type { AnalysisResult, WorkspaceTab } from './UploadDataset'
 
-const formats = [
+export const dateFormats = [
   { value: '%Y-%m-%d', label: 'YYYY-MM-DD' },
   { value: '%d/%m/%Y', label: 'DD/MM/YYYY' },
   { value: '%m/%d/%Y', label: 'MM/DD/YYYY' },
@@ -14,7 +14,7 @@ const formats = [
 
 export type DateMapping = {
   column: string
-  format: typeof formats[number]['value']
+  format: typeof dateFormats[number]['value']
   nonblank_rows: number
   parsed_rows: number
   distinct_dates: number
@@ -116,7 +116,7 @@ function DateColumnForm({ dataset, onSaved }: {
       <p className="nexus-muted">If your dates are stored as text, select the format used in the file. Saving this setting keeps the source values intact.</p>
       {saved && <p className="nexus-muted">
         Using <strong>{saved.column}</strong> for date comparison and forecasting.
-        {' '}{saved.parsed_rows} of {saved.nonblank_rows} nonblank values match {formats.find((item) => item.value === saved.format)?.label}.
+        {' '}{saved.parsed_rows} of {saved.nonblank_rows} nonblank values match {dateFormats.find((item) => item.value === saved.format)?.label}.
       </p>}
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="grid gap-1.5 text-sm">Text column
@@ -129,7 +129,7 @@ function DateColumnForm({ dataset, onSaved }: {
         <label className="grid gap-1.5 text-sm">Date format
           <select value={format} disabled={pending}
             onChange={(event) => { setFormat(event.target.value as DateMapping['format']); clearPreview() }}>
-            {formats.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
+            {dateFormats.map((item) => <option value={item.value} key={item.value}>{item.label}</option>)}
           </select>
         </label>
       </div>
