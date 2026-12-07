@@ -1,31 +1,34 @@
-# Nexus AI
+<h1 align="center">Nexus AI</h1>
 
-**An AI workspace for exploring datasets, building reports, and monitoring metrics.**
+<p align="center">Import a dataset, answer questions about it, and turn the findings into reports.</p>
 
-[Open live demo](https://nexus-ai-saurav-demo.vercel.app/) · [Local setup](docs/development.md) · [Deployment guide](docs/deployment.md)
+<p align="center">
+  <a href="https://nexus-ai-saurav-demo.vercel.app/"><strong>Open live demo</strong></a>
+  · <a href="docs/development.md">Developer guide</a>
+  · <a href="docs/deployment.md">Deployment</a>
+</p>
 
-[![Nexus AI workspace with the last dataset, recent datasets, saved reports, and alerts](docs/images/workspace.jpg)](https://nexus-ai-saurav-demo.vercel.app/)
+<p align="center">
+  <a href="https://nexus-ai-saurav-demo.vercel.app/">
+    <img src="docs/images/workspace.jpg" width="960" alt="Nexus AI Visualize workspace with a monthly revenue chart using fictional retail data">
+  </a>
+  <br>
+  <sub>Revenue analysis with fictional retail data.</sub>
+</p>
 
-<sub>Workspace preview with fictional data.</sub>
+## What you can do
 
-## Features
+1. **Prepare data.** Import spreadsheets, documents, images, or configured database snapshots. Review data quality and keep dataset versions.
+2. **Explore an analysis.** Ask questions, inspect supporting rows, and build Plotly charts. Compare data across periods or groups, forecast trends, and train AutoML models.
+3. **Share and monitor.** Build versioned reports, export PDF, Word, or editable PowerPoint, and receive alerts when a metric crosses its threshold.
 
-- **Import and prepare** files or Supabase snapshots, profile columns, review cleaning changes, and track dataset versions.
-- **Explore and explain** data with chat, interactive charts, source rows, custom metrics, and period or group comparisons.
-- **Forecast and monitor** trends with forecasting, AutoML, and threshold alerts that reach your workspace and inbox.
-- **Build and share** versioned reports, PDF and Word exports, and editable PowerPoint decks.
+## Run it locally
 
-## Quick start
-
-The live demo uses the [Vercel demo branch](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo). For local development, clone that branch with Python 3.11 and Node.js 22.12+ available.
+The [demo branch](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo) contains the code running on Vercel. The [developer guide](docs/development.md) covers Python 3.11, Node.js 22.12+, Supabase setup, and tests.
 
 ```bash
 git clone --branch codex/nexus-ai-vercel-demo https://github.com/Saurav021406/Nexus-Ai.git
 cd Nexus-Ai
 ```
 
-Follow the [development guide](docs/development.md) to configure Supabase, start the frontend and API, and run the tests.
-
-## Stack
-
-React, TypeScript, Vite, and Plotly power the frontend. FastAPI and Python serve the analysis workflows. Supabase handles auth, Postgres, and private Storage. Vercel hosts the demo. [Architecture diagram](docs/development.md#architecture)
+**Built with** React, TypeScript, Plotly, FastAPI, and Supabase. [Architecture diagram](docs/development.md#architecture)
