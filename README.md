@@ -1,149 +1,108 @@
 # Nexus AI
 
-This project has grown beyond the original foundation phase and includes AutoML, RAG, and additional AI tools. The setup steps below describe the local development environment.
+Nexus AI is an AI-assisted data workspace for importing datasets and documents, exploring trends, building reports, and monitoring business metrics. It brings data preparation, analysis, and presentation together in a browser-based workspace.
 
-## 1. Create your Supabase project
+[Live demo](https://nexus-ai-saurav-demo.vercel.app/) · [Deployed source](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo) · [Local setup](#local-development) · [Report an issue](https://github.com/Saurav021406/Nexus-Ai/issues)
 
-1. Go to https://supabase.com, sign in, click **New project**.
-2. Pick a name (e.g. `nexus-ai`), a strong DB password (save it somewhere), and a region close to you.
-3. Once it's created, go to **Project Settings → API**. You'll need:
-   - `Project URL`
-   - `publishable` key (preferred; the app retains support for the legacy `anon public` key)
-   - `service_role` key (keep this secret — backend only, never in frontend code)
-4. In **Authentication → Sign In / Providers**, enable **Email**. To send new users a welcome and verification email, follow the welcome email setup below.
+<img src="https://raw.githubusercontent.com/Saurav021406/Nexus-Ai/1ee64423476fd309840a4a10811419239b6c229e/frontend/public/nexus-social.png" width="720" alt="Nexus AI branding on a dark teal background">
 
-## 2. Backend setup (VS Code, terminal 1)
+## What you can do
 
-```bash
-cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-source .venv/bin/activate
-pip install -r requirements.txt
+- **Import and prepare data.** Bring in CSV, Excel, JSON, PDF, Word, images, and ZIP archives, or snapshot a configured Supabase table or view. Profile columns, review data-quality issues, preview changes, and track dataset versions.
+- **Explore and compare.** Ask questions in natural language, inspect calculated results and their supporting rows, build interactive Plotly charts, and reuse custom metrics. Compare periods or dataset groups to find contributors to a change.
+- **Forecast and model.** Run forecasts, train AutoML models, compare model results, and explore scenarios on compatible datasets.
+- **Create reports and presentations.** Build reports from analysis findings, review saved versions, export approved reports as PDF or Word, and generate editable PowerPoint decks.
+- **Monitor KPIs.** Set thresholds, receive in-app alerts, and opt in to email notifications. Link a monitor to an analysis so you can investigate from the alert.
+- **Manage workspace access.** Assign admin, analyst, or viewer roles. Accounts support email verification, password recovery, GitHub sign-in, and authenticator-based two-factor authentication.
 
-cp .env.example .env
-# set SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, and SUPABASE_SERVICE_ROLE_KEY
+Core workspace controls are available in English, Hindi, and Spanish. Voice dictation and read-aloud in dataset chat depend on browser and device support.
 
-uvicorn app.main:app --reload
+## Try the demo
+
+1. Sign in with email or GitHub. If you create an email account, confirm your address and complete your profile.
+2. Choose **Import data**, preview a file, and open its **Data profile**.
+3. Use **More tools** on mobile or the grouped sidebar on desktop to explore the data, ask a question, or build a chart.
+4. Save an analysis and return to it from **Home**. Open **Reports** for recent saved reports or **Alerts** to manage monitors.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["React and Vite workspace"]
+    Auth["Supabase Auth"]
+    API["FastAPI"]
+    Data["Supabase Postgres and Storage"]
+    AI["Configured AI providers"]
+    Schedule["Vercel schedule"]
+
+    UI --> Auth
+    UI --> API
+    API --> Data
+    API --> AI
+    Schedule --> API
 ```
 
-Visit http://localhost:8000/docs — you should see the FastAPI auto-generated API docs with `/health` and `/me` endpoints. `/health` should work immediately in the browser.
+- **Frontend** uses React, TypeScript, Vite, and Plotly.
+- **Backend** uses FastAPI and Python, with pandas and scikit-learn for data processing and modeling.
+- **Deployment** uses Vercel for the frontend and FastAPI container. The workspace reaches the backend through the frontend's same-origin `/api` route. [Live API health](https://nexus-ai-saurav-demo.vercel.app/api/health)
+- **Account and data controls** use Supabase Auth, server-side role and ownership checks, private Storage, and Cloudflare Turnstile for bot protection on email authentication.
 
-## 3. Frontend setup (VS Code, terminal 2 — separate terminal, backend keeps running)
+## Local development
+
+The demo runs from `codex/nexus-ai-vercel-demo`. Use that branch for the same features and configuration documented here. You’ll need Git, Python 3.11, Node.js 22.12 or newer, and a development Supabase project.
 
 ```bash
-cd frontend
-npm install
+git clone --branch codex/nexus-ai-vercel-demo https://github.com/Saurav021406/Nexus-Ai.git
+cd Nexus-Ai
+```
 
-cp .env.example .env
-# set the SAME Supabase URL + publishable key (never the service-role key)
-# VITE_API_BASE_URL should stay http://localhost:8000 for local dev
+### 1. Prepare Supabase
 
+Start with a development project provisioned with Nexus AI’s base `public.datasets` table and private `datasets` Storage bucket. The repository SQL extends that base schema. Apply the feature SQL under `backend/` for the features you plan to use, then apply the workspace permissions script and the numbered migrations in order. Monitoring rules and alerts must be provisioned before applying the dataset-versions and alert-repeats migration. [Backend SQL](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo/backend) · [Migrations](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo/supabase/migrations)
+
+Enable email authentication and set the local site URL to `http://localhost:5173`. For password recovery, allow `http://localhost:5173/?mode=reset-password` as a redirect. Set up custom SMTP if welcome and recovery emails need to reach users outside the Supabase project team. [Email template](https://github.com/Saurav021406/Nexus-Ai/blob/codex/nexus-ai-vercel-demo/supabase/templates/welcome-confirm.html) · [Auth setup notes](https://github.com/Saurav021406/Nexus-Ai/blob/codex/nexus-ai-vercel-demo/README.md#welcome-email-for-new-accounts)
+
+### 2. Start FastAPI
+
+In PowerShell, open a terminal from the repository root.
+
+```powershell
+Set-Location backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Fill in `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in `backend/.env`. Add an AI provider key for workflows such as dataset chat or PowerPoint generation. Keep service-role keys, AI provider keys, and SMTP passwords in the backend environment. [Backend environment template](https://github.com/Saurav021406/Nexus-Ai/blob/codex/nexus-ai-vercel-demo/backend/.env.example)
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
+
+On macOS or Linux, use `cp .env.example .env` and `.venv/bin/python` in place of the PowerShell equivalents. FastAPI serves interactive docs at [localhost:8000/docs](http://localhost:8000/docs).
+
+### 3. Start the frontend
+
+Open a second terminal from the repository root.
+
+```powershell
+Set-Location frontend
+npm ci
+Copy-Item .env.example .env
+```
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the same development project. Set `VITE_API_BASE_URL` to `http://localhost:8000`. Vite includes `VITE_` values in the browser bundle, so these settings use public values. [Frontend environment template](https://github.com/Saurav021406/Nexus-Ai/blob/codex/nexus-ai-vercel-demo/frontend/.env.example)
+
+```powershell
 npm run dev
 ```
 
-Visit http://localhost:5173. You should see a login screen.
+Open [localhost:5173](http://localhost:5173), sign in, and try importing a small CSV.
 
-Sign-in and signup offer email and password, plus GitHub when it is enabled under **Authentication → Sign In / Providers** in the configured Supabase project.
+## Tests and deployment
 
-### Bot protection and two-factor authentication
+- **Backend tests** run from `backend/` with the virtual environment active. Install `pytest` and `pytest-asyncio`, then run `python -m pytest -q tests`.
+- **Frontend build** runs from `frontend/` with `npm run build`.
+- **Hosting and operations.** The deployed branch documents environment setup, GitHub OAuth, Turnstile hostnames, scheduled monitoring, and separate backup procedures for Postgres and Storage. Auth emails are configured in Supabase. Monitoring email is configured separately in the backend. [Deployment and operator notes](https://github.com/Saurav021406/Nexus-Ai/blob/codex/nexus-ai-vercel-demo/README.md)
 
-1. Create a Cloudflare Turnstile widget for the site's hostname. Put its public site key in `frontend/.env` as `VITE_TURNSTILE_SITE_KEY`.
-2. Build and deploy the frontend with that key, then enable CAPTCHA protection in Supabase **Authentication → Bot and Abuse Protection**, select **Turnstile**, and enter the matching secret key there. Keep the secret in Supabase. The hosted project validates tokens for email sign-in, signup, confirmation resends and reset link requests.
-3. For isolated local testing, use Cloudflare's documented test key pair with a separate test Auth project. Use real widget keys on the live project.
-4. Confirm Supabase project Auth allows app authenticator (TOTP) enrollment and verification. In Nexus AI, open **Account settings → Two-factor authentication → Add authenticator**, scan the QR code and verify a code. On the next sign-in, the app prompts for a fresh code. The FastAPI backend requires an AAL2 session for accounts with a verified factor.
-
-### Publish public pages
-
-Set `VITE_PUBLIC_SITE_URL` to the deployment's public HTTPS origin before running `npm run build`. The build generates page-specific metadata, absolute social preview URLs, a sitemap, and robots rules. Publish `frontend/dist` and configure the host to serve the generated route files and return `404.html` with a 404 status for unknown URLs. With no public origin, the build keeps its crawler block in place. The support and privacy inbox defaults to `welcometonexusai@gmail.com` and can be configured with `VITE_PRIVACY_CONTACT_EMAIL`.
-
-For a single HTTPS service, build the root `Dockerfile` with `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_TURNSTILE_SITE_KEY`, and `VITE_PUBLIC_SITE_URL` as public build arguments. Configure the backend values from `backend/.env.example` as private runtime variables on the host. The service serves the frontend at `/` and the FastAPI backend at `/api`. Use `/api/health` as its health check. Keep at least one backend process running when monitoring rules need to run continuously.
-
-In Cloudflare Turnstile, add the public hostname to the widget. In Supabase URL Configuration, use the stable deployment origin as the public Site URL and allow the app origin and its password reset URL ending in `/?mode=reset-password`. For a temporary phone preview, add its exact redirects to the allowlist and keep the regular Site URL.
-
-### Vercel frontend and GitHub
-
-Import this GitHub repository in Vercel with `frontend` as the Root Directory. The checked-in configuration runs the Vite production build and publishes `dist`. Host the FastAPI container separately to preserve uploads, ML dependencies, and the monitoring loop. Set `VITE_API_BASE_URL` to its HTTPS API address without a trailing slash, and add the exact Vercel app origin to the backend's `CORS_ORIGINS`. Set `VITE_PUBLIC_SITE_URL` to the stable Vercel or custom domain, then configure the current Supabase redirect allowlist and Turnstile hostname for that domain.
-
-### Clerk and Resend cutover
-
-- Keep the current Supabase login working while staging Clerk. Set each imported Clerk user's `external_id` to the existing Supabase user UUID. From `backend`, run `python -m scripts.verify_clerk_mapping` with the staging `CLERK_SECRET_KEY` in the shell environment. It reports missing or duplicate mappings, unknown external IDs, and mismatches in previously verified email addresses. The UUID owns datasets and storage objects, and the existing backend uses Supabase Auth for roles, deletion, and database connector credentials. Test ownership, role checks, revocation, account deletion, and MFA in staging before cutting over.
-- Enable Clerk's Turnstile-backed signup protection and verify enrollment and verification for workspace admins. On the current Supabase flow, activate `NEXUS_REQUIRE_ADMIN_MFA=true` on the backend after admins enroll their authenticators.
-- For Resend monitoring emails, verify a sending domain in Resend and set `RESEND_API_KEY` and `RESEND_FROM_EMAIL` in the backend environment. The backend uses Resend when both are set and uses the existing SMTP configuration otherwise. Resend requests use the alert ID as the idempotency key. For Clerk verification and recovery emails sent through Resend, verify Clerk's signed `email.created` webhook, make delivery idempotent, and verify both message flows before turning off Clerk delivery for those templates.
-
-## 4. Verify the full chain
-
-1. On the login screen, click "Don't have an account? Sign up", enter any email/password (6+ chars), sign up.
-2. If email confirmation is on, follow the link from Supabase. New accounts then complete the profile before entering the workspace.
-3. Open **Import data**. An analyst can import a small CSV and open **Data profile**. The account menu shows the role returned by the backend.
-
-## Troubleshooting
-
-- **CORS error in browser console**: check `CORS_ORIGINS` in `backend/.env` includes `http://localhost:5173`.
-- **401 on /me**: session token might not be attached yet — refresh the page after signing in, or check that `VITE_SUPABASE_URL`/`VITE_SUPABASE_PUBLISHABLE_KEY` match your project exactly.
-- **Backend won't start**: confirm `.env` exists in `backend/` (not just `.env.example`) and all three Supabase values are filled in.
-
-## Welcome email for new accounts
-
-The welcome message doubles as the email confirmation for new email-and-password accounts. After signing up, users see **Check your inbox** and can request a fresh link. After confirming, the link returns them to the workspace.
-
-After a new signup confirms their email, the app asks for a name and an optional profession and saves them as profile metadata in Supabase. Before sending the email, the backend checks whether the domain accepts mail using Google Public DNS over HTTPS. The lookup sends only the domain. The confirmation link verifies access to the individual inbox, including when DNS is unavailable.
-
-1. In **Authentication → SMTP Settings**, configure your email provider and authorized sender so Supabase can deliver to Gmail and other inboxes. Supabase’s built-in mailer restricts delivery to project team addresses. Supabase Auth has its own SMTP settings. If your provider allows it, you can use the sender already configured for monitoring alerts.
-2. In **Supabase Dashboard → Authentication → Email Templates → Confirm sign up**, set the subject to **Welcome to Nexus AI. Confirm your email** and paste the HTML from `supabase/templates/welcome-confirm.html`. Keep the `{{ .ConfirmationURL }}` placeholders so Supabase can insert a link for each user.
-3. In **Authentication → URL Configuration**, set the **Site URL** to your deployed app and allow its exact URL. Add `http://localhost:5173` for local testing. A confirmation link that returns to localhost must be opened on the machine running the app. Then enable **Confirm email** in **Authentication → Sign In / Providers**.
-4. Sign up with a fresh Gmail address, open the welcome email, and follow the confirmation link. Check Spam if the message doesn’t appear.
-
-## Live Monitoring email alerts
-
-The backend checks KPIs every five minutes while it is running. A threshold crossing creates one persistent alert until the KPI returns to normal. The signed-in workspace shows unread alerts across tools. Browser notifications require permission from **Live monitoring** and work while the workspace is open.
-
-To enable the per-monitor **Also email me** option, set these values in `backend/.env` and restart the backend:
-
-```env
-SMTP_HOST=
-SMTP_PORT=587
-SMTP_USERNAME=
-SMTP_PASSWORD=
-SMTP_FROM_EMAIL=
-```
-
-The SMTP server must support STARTTLS on the configured port. Email alerts are sent to the signed-in Supabase account address and only for monitors where email delivery was explicitly enabled. SMTP credentials belong only in the backend environment; do not put them in the frontend or commit them.
-
-Run `backend/monitoring_tables.sql` in the Supabase SQL Editor before deploying the updated backend. It installs the database function that records each threshold crossing. `backend/monitoring_demo_kpi.sql` provides a sample source.
-
-## Account and operating controls
-
-- Apply `supabase/migrations/20261129204618_app_reliability.sql` after the existing application tables are provisioned. The migration restricts direct client access to app-owned tables and the uploads bucket, adds cascading account ownership, and installs first-party diagnostics with an admin-only summary under **Usage**. Database connector projections are configured separately and continue to use their own RLS policies.
-- **Account settings** has a permanent delete action for the signed-in account. It requires typing `DELETE` and verifying that the current session authenticated within the previous 15 minutes. It removes the account’s uploaded files and current workspace rows. It leaves prior backups to the operator’s configured retention schedule.
-- Signup and password reset use Supabase Auth’s email and request limits. The backend also limits domain checks, uploads, and analysis requests, and returns `429` with `Retry-After`. The backend limits apply per process. Use a shared limiter or gateway policy before scaling across several API workers.
-- The `/privacy` and `/terms` pages describe the current app behavior. Review the wording for your deployment, set `VITE_PRIVACY_CONTACT_EMAIL` to your public support inbox, and confirm applicable notice and retention requirements before opening the app to outside users. Unrecognized app paths render a 404 screen. Configure your production static host to serve the SPA on direct navigation to these routes.
-
-### Database backups on the Free plan
-
-Install PostgreSQL client tools compatible with the hosted server. In the runner's PostgreSQL service file, create a profile such as `nexus-backup` using the direct connection or session pooler from Supabase **Connect**. Use the project’s verified TLS settings and keep its password in the runner’s protected password file or secret store. The backup script accepts a profile name and does not take a connection password as an argument.
-
-From this repository, run the following on a trusted runner with an encrypted backup destination outside the repository. Add `-Plan` to verify the destination and profile name without connecting.
-
-```powershell
-pwsh -File backend/scripts/backup-database.ps1 -PgService nexus-backup -BackupDirectory 'E:\NexusAiBackups'
-```
-
-The script lists the archive successfully before publishing it. Configure a recurring run in the runner’s scheduler and periodically restore into a disposable, isolated project to prove recovery works. Store a protected off-site copy and set a retention schedule. Export the Supabase Storage objects separately so the backed-up metadata can be paired with the uploaded files. Database archives do not contain the object bytes. Supabase’s project settings and OAuth or SMTP credentials also have their own configuration and recovery process.
-
-On Windows, `backend/scripts/backup-encrypted.ps1` supports an owner-restricted destination and a PostgreSQL credential protected with Windows DPAPI. It checks that `pg_restore` can read the complete archive before publishing an encrypted `.dump.dpapi` file and keeps the unencrypted archive in memory. Use `-VerifyArchive` with `-PgBin` to verify an encrypted file under the same Windows account. DPAPI backups require that account’s Windows encryption keys for recovery. Use a separately recoverable encrypted off-site backup for laptop-loss recovery.
-
-Run `python -m scripts.backup_storage --destination <protected-directory>` from `backend` with the backend environment configured to export the private `datasets` bucket on Windows. The script encrypts object data and the manifest with DPAPI, checks the object inventory before and after export, and verifies each object's size and SHA-256 hash before publishing the archive. Run `python -m scripts.backup_storage --verify <archive.zip>` under the same Windows account to check a saved archive.
-
-## Workspace features
-
-- **PowerPoint.** Use **PowerPoint** for an editable deck from source notes or export an approved report from **AI analysis**. Deck generation uses the project's configured AI providers.
-- **Team access.** Set `NEXUS_ADMIN_USER_IDS` to the comma-separated Supabase Auth user IDs of workspace admins. In **Team access**, admins can assign analyst or viewer access. Analysts can import and run workflows. Viewers can open their own datasets and use read-only tools. Set `NEXUS_DEFAULT_ROLE=viewer` if unassigned accounts should start with viewer access. Run `backend/workspace_permissions.sql` to keep app-owned tables and the `datasets` bucket behind the API. It also provisions the report versions table if needed. Assigning roles does not share datasets across accounts.
-- **Language and voice.** The workspace navigation, import and PowerPoint controls, and dataset chat support English, Hindi, and Spanish. Existing specialist panels still include English copy. In **Ask your data**, choose **Dictate** to draft a question and **Read reply** to hear the answer. Dictation and available voices depend on the browser and operating system.
-- **Uploads.** JSON accepts an object, an array of records, or an object with a `records` array. ZIP supports up to 25 entries and 100 MB uncompressed. It combines tabular files with matching columns or indexes its documents and images together. PNG, JPEG, and WebP show image dimensions by default. To extract visible text and describe content, set `OPENAI_API_KEY` and `NEXUS_IMAGE_VISION_MODEL` to a configured image-capable model. When enabled, image uploads are sent to that provider during extraction.
-- **Database snapshots.** In `backend/.env`, set `NEXUS_DATABASE_SOURCES=user_sales:order_date,revenue;user_inventory:sku,quantity`. Sources are public-schema tables or security-invoker views with a `user_id` column. Grant authenticated users read access to the published projection and apply RLS so each account can read its own rows. Imports use the user's token, return up to 1,000 rows per snapshot, and enter the same dataset workflow as file uploads.
-- **Compare runs or versions.** Open **Root cause** and choose **Compare runs or versions**. Pick a grouping column and two values. Compare row counts, sums, averages, or the percentage of records matching a selected answer. Add a breakdown column to see each segment's contribution to the overall difference. **Compare date periods** remains available for time-based analysis.
-- **Dataset readiness.** In **Data Profile**, see which tools fit the active dataset and open them directly. Use **Set a date column** to check a text date format and save it for date comparisons and forecasting. The saved setting stays with the dataset when it is reopened from history, and the source file is unchanged.
-- **Verified chat calculations.** In **Ask your data**, enable **Show calculation** and ask a tabular question. Open the formula, filters, group results, and supporting rows, or download the evidence CSV. Grouped questions and complex filters use the configured AI providers to interpret the question. Nexus AI computes the numeric result from the dataset.
-- **Custom metrics.** Use **Custom metrics** to define a count, sum, average, matching rate, or percentage ratio of sums. Save the definition with the dataset and reuse it in a grouped chart or in **Root cause → Compare runs or versions**.
-- **Review data quality fixes.** In **Clean data**, scan for exact duplicates, label variants, and invalid numeric values. Set an allowed range when you know the business rule. Select findings, preview their changes, and save a separate cleaned version to download.
+For a bug report, include the workflow, browser, and steps to reproduce. Use a small fictional dataset when a file is needed. [GitHub issues](https://github.com/Saurav021406/Nexus-Ai/issues)
