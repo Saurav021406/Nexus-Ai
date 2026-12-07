@@ -1,21 +1,36 @@
-# Nexus AI
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Saurav021406/Nexus-Ai/1ee64423476fd309840a4a10811419239b6c229e/frontend/public/nexus-icon.png" width="64" height="64" alt="Nexus AI logo">
+</p>
 
-Nexus AI is an AI-assisted data workspace for importing datasets and documents, exploring trends, building reports, and monitoring business metrics. It brings data preparation, analysis, and presentation together in a browser-based workspace.
+<h1 align="center">Nexus AI</h1>
 
-[Live demo](https://nexus-ai-saurav-demo.vercel.app/) · [Deployed source](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo) · [Local setup](#local-development) · [Report an issue](https://github.com/Saurav021406/Nexus-Ai/issues)
+<p align="center">
+  An AI workspace for exploring datasets, building reports, and monitoring business metrics.
+</p>
 
-<img src="https://raw.githubusercontent.com/Saurav021406/Nexus-Ai/1ee64423476fd309840a4a10811419239b6c229e/frontend/public/nexus-social.png" width="720" alt="Nexus AI branding on a dark teal background">
+<p align="center">
+  <a href="https://nexus-ai-saurav-demo.vercel.app/"><img src="https://img.shields.io/badge/Open_Live_Demo-94EBCD?style=for-the-badge&amp;logo=vercel&amp;logoColor=0C1719" alt="Open live demo"></a>
+  <a href="#local-development"><img src="https://img.shields.io/badge/Local_Setup-25433E?style=for-the-badge" alt="Local setup"></a>
+  <a href="https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo"><img src="https://img.shields.io/badge/Deployed_Source-252E35?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Deployed source"></a>
+</p>
 
-## What you can do
+<p align="center">
+  <a href="https://nexus-ai-saurav-demo.vercel.app/"><img src="docs/images/workspace.jpg" width="900" alt="Nexus AI workspace showing the last dataset, recent datasets, saved reports, and alert navigation"></a>
+</p>
 
-- **Import and prepare data.** Bring in CSV, Excel, JSON, PDF, Word, images, and ZIP archives, or snapshot a configured Supabase table or view. Profile columns, review data-quality issues, preview changes, and track dataset versions.
-- **Explore and compare.** Ask questions in natural language, inspect calculated results and their supporting rows, build interactive Plotly charts, and reuse custom metrics. Compare periods or dataset groups to find contributors to a change.
-- **Forecast and model.** Run forecasts, train AutoML models, compare model results, and explore scenarios on compatible datasets.
-- **Create reports and presentations.** Build reports from analysis findings, review saved versions, export approved reports as PDF or Word, and generate editable PowerPoint decks.
-- **Monitor KPIs.** Set thresholds, receive in-app alerts, and opt in to email notifications. Link a monitor to an analysis so you can investigate from the alert.
-- **Manage workspace access.** Assign admin, analyst, or viewer roles. Accounts support email verification, password recovery, GitHub sign-in, and authenticator-based two-factor authentication.
+<p align="center"><em>Nexus AI workspace with fictional datasets and reports.</em></p>
 
-Core workspace controls are available in English, Hindi, and Spanish. Voice dictation and read-aloud in dataset chat depend on browser and device support.
+## Explore Nexus AI
+
+**Import and prepare.** Bring in CSV, Excel, JSON, PDF, Word, images, and ZIP archives, or snapshot a configured Supabase source. Profile columns, preview cleaning changes, and track dataset versions.
+
+**Explore and explain.** Ask questions in natural language, inspect the rows behind calculations, and build interactive Plotly charts. Reuse custom metrics and compare time periods or dataset groups.
+
+**Forecast and monitor.** Train and compare AutoML models, explore scenarios, and monitor KPIs with threshold alerts. Receive opted-in emails and reopen the linked analysis from an alert.
+
+**Build and share reports.** Assemble analysis findings, review saved versions, export approved reports as PDF or Word, and generate editable PowerPoint decks.
+
+Workspace roles include admin, analyst, and viewer. Accounts support email verification, password recovery, GitHub sign-in, and authenticator-based two-factor authentication. Core controls are available in English, Hindi, and Spanish, with browser-dependent dictation and read-aloud in dataset chat.
 
 ## Try the demo
 
