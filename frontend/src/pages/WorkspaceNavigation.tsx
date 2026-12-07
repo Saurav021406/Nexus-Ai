@@ -6,7 +6,7 @@ import WorkspaceIcon, { type WorkspaceIconName } from './WorkspaceIcon'
 const groups = ['dataTools', 'analysisTools', 'createTools', 'operationsTools'] as const
 type ToolGroup = typeof groups[number]
 const icons: Partial<Record<WorkspaceTab | ToolGroup, WorkspaceIconName>> = {
-  home: 'home', upload: 'import', chat: 'chat', analysis: 'report',
+  home: 'home', history: 'database', reports: 'report', monitoring: 'alerts',
   dataTools: 'database', analysisTools: 'chart', createTools: 'report', operationsTools: 'operations',
 }
 
@@ -16,10 +16,11 @@ export interface WorkspaceTool {
   disabled?: 'datasetUnavailable' | 'readOnly'
 }
 
-export default function WorkspaceNavigation({ items, active, locale, onSelect }: {
+export default function WorkspaceNavigation({ items, active, locale, unreadAlerts, onSelect }: {
   items: WorkspaceTool[]
   active: WorkspaceTab
   locale: Locale
+  unreadAlerts: number
   onSelect: (tab: WorkspaceTab) => void
 }) {
   const t = labels[locale]
@@ -36,19 +37,21 @@ export default function WorkspaceNavigation({ items, active, locale, onSelect }:
 
   function select(tab: WorkspaceTab) {
     onSelect(tab)
-    if (mobileOpen) {
-      setMobileOpen(false)
-      requestAnimationFrame(() => document.getElementById('workspace-title')?.focus())
-    }
+    setMobileOpen(false)
+    requestAnimationFrame(() => document.getElementById('workspace-title')?.focus({ preventScroll: true }))
   }
 
   function renderTool(item: WorkspaceTool) {
     const icon = item.group === 'primary' ? icons[item.id] : undefined
+    const label = item.id === 'history' ? t.datasets : item.id === 'monitoring' ? t.alerts : t[item.id]
+    const unread = item.id === 'monitoring' ? unreadAlerts : 0
     return (
       <li key={item.id}>
         <button type="button" className="nexus-nav-link" aria-current={active === item.id ? 'page' : undefined}
+          aria-label={unread > 0 ? `${label} (${unread})` : undefined}
           disabled={Boolean(item.disabled)} title={item.disabled ? t[item.disabled] : undefined} onClick={() => select(item.id)}>
-          {icon && <WorkspaceIcon name={icon} />} <span>{t[item.id]}</span>
+          {icon && <WorkspaceIcon name={icon} />} <span>{label}</span>
+          {unread > 0 && <span className="nexus-unread" aria-hidden="true">{unread > 99 ? '99+' : unread}</span>}
         </button>
       </li>
     )
@@ -56,12 +59,12 @@ export default function WorkspaceNavigation({ items, active, locale, onSelect }:
 
   return (
     <nav aria-label={t.tools} className="nexus-sidebar" data-mobile-open={mobileOpen}>
+      <ul className="nexus-nav-primary">{items.filter((item) => item.group === 'primary').map(renderTool)}</ul>
       <button type="button" className="nexus-mobile-nav" aria-expanded={mobileOpen}
         aria-controls={`${id}-tools`} onClick={() => setMobileOpen((open) => !open)}>
-        <WorkspaceIcon name="menu" /> <span>{t.tools}</span>
+        <WorkspaceIcon name="menu" /> <span>{t.moreTools}</span>
       </button>
       <div className="nexus-nav-body" id={`${id}-tools`}>
-        <ul className="nexus-nav-primary">{items.filter((item) => item.group === 'primary').map(renderTool)}</ul>
         <div className="nexus-nav-groups">
           {groups.map((group) => {
             const tools = items.filter((item) => item.group === group)

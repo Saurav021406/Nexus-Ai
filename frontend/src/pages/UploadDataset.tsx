@@ -14,7 +14,8 @@ import CalculationEvidence, { type Calculation } from './CalculationEvidence'
 import CustomMetrics, { type SavedMetric } from './CustomMetrics'
 import QualityReview from './QualityReview'
 import WorkspaceNavigation, { type WorkspaceTool } from './WorkspaceNavigation'
-import WorkspaceHome, { type RecentReport } from './WorkspaceHome'
+import WorkspaceHome, { WorkspaceReports, type RecentReport } from './WorkspaceHome'
+import WorkspaceIcon from './WorkspaceIcon'
 import DataPreviewTable from './DataPreviewTable'
 import DatasetVersions, { DatasetRows } from './DatasetVersions'
 import { chartSelection, ChartRows, DashboardSettings, type ChartRecipe, type ChartFilters, type PointSelection } from './ChartWorkspace'
@@ -495,7 +496,7 @@ interface VizGenerateResponse {
   interpreted: boolean
 }
 
-export type WorkspaceTab = 'home' | 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics' | 'report-builder'
+export type WorkspaceTab = 'home' | 'upload' | 'profile' | 'analysis' | 'agent' | 'chat' | 'forecast' | 'automl' | 'root-cause' | 'recommendations' | 'meeting' | 'email' | 'monitoring' | 'audit-logs' | 'clean' | 'eda' | 'visualize' | 'history' | 'usage' | 'team' | 'presentations' | 'metrics' | 'report-builder' | 'reports'
 
 const resumableTabs: WorkspaceTab[] = ['profile', 'chat', 'analysis', 'agent', 'visualize', 'root-cause', 'eda', 'forecast', 'automl', 'clean', 'metrics', 'recommendations', 'report-builder']
 
@@ -521,6 +522,7 @@ interface SavedWorkspace {
 
 interface UploadDatasetProps {
   activeTab: WorkspaceTab
+  unreadAlerts: number
   onTabChange: (tab: WorkspaceTab) => void
   locale: Locale
   role: WorkspaceRole
@@ -700,6 +702,7 @@ function ArrowIcon() {
 
 export default function UploadDataset({
   activeTab,
+  unreadAlerts,
   onTabChange,
   locale,
   role,
@@ -714,6 +717,7 @@ export default function UploadDataset({
   const [reportDraft, setReportDraft] = useState<ReportDraft>(emptyReportDraft)
   const [reportItemNotice, setReportItemNotice] = useState('')
   const [recentWorkspace, setRecentWorkspace] = useState<{ id: string; filename: string } | null>(null)
+  const [recentWorkspaceLoading, setRecentWorkspaceLoading] = useState(true)
   const [workspaceSavedAt, setWorkspaceSavedAt] = useState<string | null>(null)
   const [workspaceError, setWorkspaceError] = useState('')
   const [workspaceSaving, setWorkspaceSaving] = useState(false)
@@ -965,9 +969,11 @@ export default function UploadDataset({
   useEffect(() => {
     if (activeTab !== 'home') return
     const controller = new AbortController()
+    setRecentWorkspaceLoading(true)
     apiFetch('/datasets/workspace/latest', { signal: controller.signal })
       .then((entry) => { if (!controller.signal.aborted) setRecentWorkspace(entry) })
       .catch(() => {})
+      .finally(() => { if (!controller.signal.aborted) setRecentWorkspaceLoading(false) })
     return () => controller.abort()
   }, [activeTab])
 
@@ -2134,6 +2140,7 @@ export default function UploadDataset({
         throw new Error(errBody.detail || `Could not delete dataset (${response.status})`)
       }
       setHistory((prev) => prev.filter((h) => h.id !== id))
+      setRecentWorkspace((previous) => previous?.id === id ? null : previous)
       if (result?.dataset_id === id) {
         workspaceSave.current?.abort()
         workspaceSave.current = null
@@ -2298,15 +2305,17 @@ export default function UploadDataset({
 
   const tabs: WorkspaceTool[] = [
     { id: 'home', group: 'primary' },
-    { id: 'upload', group: 'primary' },
-    { id: 'chat', group: 'primary', disabled: needsDataset },
-    { id: 'analysis', group: 'primary', disabled: needsEditing ?? needsTabular },
-    { id: 'history', group: 'dataTools' },
+    { id: 'history', group: 'primary' },
+    { id: 'reports', group: 'primary', disabled: needsEditing },
+    { id: 'monitoring', group: 'primary' },
+    { id: 'upload', group: 'dataTools', disabled: needsEditing },
     { id: 'profile', group: 'dataTools', disabled: needsDataset },
     { id: 'clean', group: 'dataTools', disabled: needsEditing ?? needsTabular },
     { id: 'eda', group: 'dataTools', disabled: needsTabular },
     { id: 'visualize', group: 'dataTools', disabled: needsTabular },
     { id: 'metrics', group: 'dataTools', disabled: needsTabular },
+    { id: 'chat', group: 'analysisTools', disabled: needsDataset },
+    { id: 'analysis', group: 'analysisTools', disabled: needsEditing ?? needsTabular },
     { id: 'root-cause', group: 'analysisTools', disabled: needsTabular },
     { id: 'forecast', group: 'analysisTools', disabled: needsTabular },
     { id: 'automl', group: 'analysisTools', disabled: needsEditing ?? needsTabular },
@@ -2316,7 +2325,6 @@ export default function UploadDataset({
     { id: 'report-builder', group: 'createTools', disabled: needsEditing ?? needsTabular },
     { id: 'meeting', group: 'createTools' },
     { id: 'email', group: 'createTools' },
-    { id: 'monitoring', group: 'operationsTools' },
     { id: 'usage', group: 'operationsTools' },
     { id: 'audit-logs', group: 'operationsTools' },
     ...(role === 'admin' ? [{ id: 'team', group: 'operationsTools' } as const] : []),
@@ -2325,15 +2333,15 @@ export default function UploadDataset({
 
   return (
     <section className="nexus-layout">
-      <WorkspaceNavigation items={tabs} active={activeTab} locale={locale} onSelect={onTabChange} />
+      <WorkspaceNavigation items={tabs} active={activeTab} locale={locale} unreadAlerts={unreadAlerts} onSelect={onTabChange} />
       <div className="nexus-content">
         <header className="nexus-content-heading" data-home={activeTab === 'home'}>
-          <h1 id="workspace-title" tabIndex={-1}>{t[activeTab]}</h1>
+          <h1 id="workspace-title" tabIndex={-1}>{activeTab === 'history' ? t.datasets : t[activeTab]}</h1>
           {(activeTab !== 'home' || result) && <div className="nexus-workspace-actions">
-            <div className="nexus-dataset" title={result?.filename}>
+            {activeTab !== 'home' && <div className="nexus-dataset" title={result?.filename}>
               <span>{result ? t.activeDataset : t.noDataset}</span>
               {result && <strong>{result.filename}</strong>}
-            </div>
+            </div>}
             {result && <button type="button" className="nexus-utility" disabled={workspaceSaving}
               onClick={() => void saveWorkspace()}>
               {workspaceSaving ? 'Saving…' : 'Save analysis'}
@@ -2358,13 +2366,21 @@ export default function UploadDataset({
           datasets={history}
           datasetsLoading={historyLoading}
           datasetsError={historyError}
+          workspaceLoading={recentWorkspaceLoading}
           opening={homeOpening}
           actionError={homeError}
           onImport={() => onTabChange('upload')}
           onHistory={() => onTabChange('history')}
+          onReports={() => onTabChange('reports')}
           onRefreshDatasets={loadHistory}
           onOpen={openFromHome}
         />}
+
+        {activeTab === 'reports' && canEdit && <div className="nexus-tool">
+          {homeError && <p className="nexus-warning" role="alert">{homeError}</p>}
+          <WorkspaceReports locale={locale} opening={homeOpening} onOpen={openFromHome}
+            onBuildReport={canBuildReport ? () => onTabChange('report-builder') : undefined} />
+        </div>}
 
         {activeToolUnavailable && <div className="nexus-tool">
           <p className="nexus-page-note">{t.datasetUnavailable}</p>
@@ -5056,9 +5072,13 @@ export default function UploadDataset({
 
       {/* ---------- History tab ---------- */}
       {activeTab === 'history' && (
-        <div className="space-y-4 py-6">
-          <div className="flex justify-end">
+        <div className="nexus-tool">
+          <div className="nexus-dataset-actions">
+            {canEdit && <button type="button" className="nexus-primary" onClick={() => onTabChange('upload')}>
+              <WorkspaceIcon name="import" /> {t.upload}
+            </button>}
             <button
+              type="button"
               onClick={loadHistory}
               disabled={historyLoading}
               className="nexus-utility"
@@ -5070,46 +5090,48 @@ export default function UploadDataset({
           {historyError && <ErrorBanner message={historyError} />}
 
           {historyLoading && history.length === 0 && (
-            <p role="status" className="text-sm text-slate-400">Loading your datasets…</p>
+            <p role="status" className="nexus-muted">Loading your datasets…</p>
           )}
 
           {!historyLoading && history.length === 0 && !historyError && (
-            <div className="rounded-xl border border-dashed border-slate-700 p-8 text-center">
-              <p className="text-sm text-slate-400">No datasets in your workspace yet.</p>
-              {canEdit && <button type="button" className="nexus-primary mt-4" onClick={() => onTabChange('upload')}>{t.upload}</button>}
+            <div className="nexus-home-card nexus-home-empty">
+              <span className="nexus-home-icon"><WorkspaceIcon name="database" /></span>
+              <p>No datasets in your workspace yet.</p>
             </div>
           )}
 
           {history.length > 0 && (
-            <div className="rounded-xl border border-slate-800 overflow-hidden divide-y divide-slate-800">
+            <ul className="nexus-home-card nexus-home-list">
               {history.map((item) => (
-                <div key={item.id} className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between">
-                  <div>
-                    <p className="text-sm font-medium text-slate-100">{item.filename}</p>
-                    <p className="text-xs text-slate-500">
-                      {item.row_count} rows &middot; {item.column_count} columns &middot;{' '}
-                      {new Date(item.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
+                <li key={item.id} className="nexus-dataset-row">
+                  <span className="nexus-home-icon"><WorkspaceIcon name="sheet" /></span>
+                  <span className="nexus-home-item">
+                    <strong>{item.filename}</strong>
+                    <span>{item.row_count} rows &middot; {item.column_count} columns &middot;{' '}
+                      <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(locales[locale].speech)}</time>
+                    </span>
+                  </span>
+                  <div className="nexus-dataset-actions">
                     <button
+                      type="button"
                       onClick={() => handleOpenDataset(item.id)}
                       disabled={openingId === item.id}
-                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium hover:bg-blue-500 disabled:opacity-50"
+                      className="nexus-utility"
                     >
                       {openingId === item.id ? 'Opening...' : 'Open'}
                     </button>
                     {canEdit && <button
+                      type="button"
                       onClick={() => handleDeleteDataset(item.id)}
                       disabled={deletingId === item.id}
-                      className="rounded-lg bg-red-600/80 px-3 py-1.5 text-xs font-medium hover:bg-red-600 disabled:opacity-50"
+                      className="nexus-utility nexus-dataset-delete"
                     >
                       {deletingId === item.id ? 'Deleting...' : 'Delete'}
                     </button>}
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
+            </ul>
           )}
         </div>
       )}

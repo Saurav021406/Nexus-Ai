@@ -65,7 +65,7 @@ function Workspace({ session, locale, setLocale }: {
 
   useEffect(() => {
     if ((role !== 'admin' && tab === 'team') ||
-      (role === 'viewer' && ['analysis', 'agent', 'automl', 'clean', 'presentations', 'report-builder'].includes(tab))) {
+      (role === 'viewer' && ['reports', 'analysis', 'agent', 'automl', 'clean', 'presentations', 'report-builder'].includes(tab))) {
       setTab('home')
     }
   }, [role, tab])
@@ -163,11 +163,6 @@ function Workspace({ session, locale, setLocale }: {
                 {Object.entries(locales).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
               </select>
             </label>
-            <button className="nexus-utility nexus-top-action" type="button" onClick={openAlerts}
-              aria-label={unread ? `${t.alerts} (${unread})` : t.alerts}>
-              <WorkspaceIcon name="alerts" /><span className="nexus-top-action-label">{t.alerts}</span>
-              {unread > 0 && <span className="nexus-unread">{unread}</span>}
-            </button>
             <a className="nexus-account" href="/account" aria-label="Account settings" title={session.user.email}>
               <span className="nexus-avatar" aria-hidden="true">{displayName.charAt(0).toUpperCase()}</span>
             </a>
@@ -182,7 +177,8 @@ function Workspace({ session, locale, setLocale }: {
         {signOutError && <p role="alert" className="nexus-warning">{signOutError}</p>}
         {error && <p role="alert" className="nexus-warning">{error}</p>}
         {role && <Suspense fallback={<p role="status" className="nexus-loading">{t.load}</p>}>
-          <UploadDataset activeTab={tab} onTabChange={setTab} locale={locale} role={role} />
+          <UploadDataset activeTab={tab} unreadAlerts={unread}
+            onTabChange={(next) => next === 'monitoring' ? openAlerts() : setTab(next)} locale={locale} role={role} />
         </Suspense>}
         {tab === 'usage' && role === 'admin' && <UsageTelemetry />}
         {!role && !error && <p role="status" className="nexus-loading">{t.load}</p>}

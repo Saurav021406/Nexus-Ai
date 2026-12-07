@@ -11,6 +11,7 @@ const paths = {
   operations: 'M4 17h16M4 7h16M9 4v6m6 4v6',
   menu: 'M4 6h16M4 12h16M4 18h16',
   alerts: 'M18 8a6 6 0 1 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9Zm-8 12a2 2 0 0 0 4 0',
+  arrow: 'M4 12h15m-6-6 6 6-6 6',
   logout: 'M10 4H5v16h5m4-12 4 4-4 4m-5-4h12',
 } as const
 

@@ -1,20 +1,19 @@
 .nexus-workspace.nexus-app {
-  --nexus-ink: #f1f1f7;
-  --nexus-muted: #a7adbf;
-  --nexus-edge: #292d3a;
-  --nexus-accent: #c2baff;
-  --workspace-surface: #151821;
-  --workspace-hover: #1d212d;
-  background: #10121a;
+  --nexus-ink: #eef8f5;
+  --nexus-muted: #afc3be;
+  --nexus-edge: #2b4240;
+  --nexus-accent: #94ebcd;
+  --workspace-surface: #122224;
+  --workspace-hover: #1b3130;
+  background: #0c1719;
 }
 
-.nexus-app .nexus-topbar { background: #151720; }
+.nexus-app .nexus-topbar { background: #101e20; }
 .nexus-app .nexus-topbar-inner, .nexus-app .nexus-main { max-width: 85rem; }
 .nexus-app .nexus-topbar-inner { min-height: 4.5rem; }
 .nexus-app .nexus-brand { font-size: 1rem; gap: 0.65rem; }
 .nexus-app .nexus-brand small { margin-top: 0.18rem; }
-.nexus-app .nexus-mark { background: #bcb2fb; }
-.nexus-app .nexus-mark span { background: #282147; }
+.nexus-app .nexus-mark { background: var(--nexus-accent); }
 .nexus-app .nexus-account-tools { gap: 0.55rem; }
 .nexus-app .nexus-account {
   display: inline-flex;
@@ -24,22 +23,21 @@
 .nexus-app .nexus-avatar {
   flex-basis: 2.15rem;
   height: 2.15rem;
-  background: #28233f;
-  box-shadow: inset 0 0 0 1px #41395c;
+  background: #1e3833;
+  box-shadow: inset 0 0 0 1px #365850;
 }
-.nexus-app .nexus-top-action, .nexus-app .nexus-home-intro .nexus-primary {
+.nexus-app .nexus-top-action, .nexus-home-actions button, .nexus-dataset-actions button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.45rem;
 }
-.nexus-app .nexus-top-action svg { width: 1rem; height: 1rem; }
-.nexus-app .nexus-top-action .nexus-unread { margin: 0; background: #302a49; color: #dcd3ff; }
-.nexus-app .nexus-utility, .nexus-app .nexus-language select { background-color: #1a1d28; color: var(--nexus-ink); }
-.nexus-app .nexus-utility:hover:not(:disabled) { background: #242837; border-color: #49465d; }
-.nexus-app .nexus-primary { background: var(--nexus-accent); color: #1e1833; }
-.nexus-app .nexus-primary:hover:not(:disabled) { background: #d5cfff; }
-.nexus-app :focus-visible { outline-color: #c8beff; }
+.nexus-app .nexus-top-action svg, .nexus-home-actions svg, .nexus-dataset-actions svg { width: 1rem; height: 1rem; }
+.nexus-app .nexus-utility, .nexus-app .nexus-language select { background-color: #17282a; color: var(--nexus-ink); }
+.nexus-app .nexus-utility:hover:not(:disabled) { background: var(--workspace-hover); border-color: #527268; }
+.nexus-app .nexus-primary { background: var(--nexus-accent); color: #09271e; }
+.nexus-app .nexus-primary:hover:not(:disabled) { background: #b8f7e0; }
+.nexus-app :focus-visible { outline-color: var(--nexus-accent); }
 
 .nexus-app .nexus-main { padding-block-start: clamp(1.25rem, 3.4vw, 2.65rem); }
 .nexus-app .nexus-layout { grid-template-columns: 13rem minmax(0, 1fr); gap: clamp(1.4rem, 3.4vw, 3rem); }
@@ -47,7 +45,7 @@
   padding: 0.25rem 1rem 0.65rem 0;
   min-height: 24rem;
   scrollbar-width: thin;
-  scrollbar-color: #3b3d51 transparent;
+  scrollbar-color: #3b5650 transparent;
 }
 .nexus-app .nexus-nav-primary, .nexus-app .nexus-nav-groups { gap: 0.28rem; }
 .nexus-app .nexus-nav-groups { margin-top: 0.9rem; padding-top: 0.9rem; }
@@ -58,27 +56,29 @@
   gap: 0.62rem;
   min-height: 2.5rem;
   padding-inline: 0.7rem;
-  color: #c6cad8;
+  color: #c9dad5;
   font-weight: 600;
 }
 .nexus-app .nexus-sidebar svg { width: 1.05rem; height: 1.05rem; flex: 0 0 1.05rem; }
 .nexus-app .nexus-nav-link[aria-current="page"] {
-  border-color: #41385e;
-  background: #2a2441;
-  color: #e0d9ff;
+  border-color: #3b6055;
+  background: #1b3731;
+  color: #b5f7df;
   font-weight: 700;
 }
-.nexus-app .nexus-nav-disclosure[data-current="true"] { color: #ded4ff; }
+.nexus-app .nexus-nav-link > span:not(.nexus-unread) { min-width: 0; }
+.nexus-app .nexus-nav-link .nexus-unread { margin-inline-start: auto; }
+.nexus-app .nexus-nav-disclosure[data-current="true"] { color: var(--nexus-accent); }
 .nexus-app .nexus-nav-disclosure::after, .nexus-app .nexus-mobile-nav::after { margin-inline-start: auto; }
 .nexus-app .nexus-nav-link:hover:not(:disabled):not([aria-current]), .nexus-app .nexus-nav-disclosure:hover, .nexus-app .nexus-mobile-nav:hover {
   background: var(--workspace-hover);
 }
-.nexus-app .nexus-nav-link:disabled { color: #84899d; font-weight: 500; }
+.nexus-app .nexus-nav-link:disabled { color: #829a93; font-weight: 500; }
 .nexus-app .nexus-nav-sublist { margin-inline-start: 1.2rem; }
 .nexus-app .nexus-content-heading { padding: 0 0 1.05rem; }
 .nexus-app .nexus-content-heading[data-home="true"] { border: 0; padding-bottom: 1.35rem; }
 .nexus-app .nexus-content-heading h1 { font-size: clamp(1.8rem, 4vw, 2.35rem); }
-.nexus-app .nexus-dataset strong { color: #e1ddef; }
+.nexus-app .nexus-dataset strong { color: var(--nexus-ink); }
 .nexus-app .nexus-workspace-footer { padding-block: 0 1.5rem; }
 
 .nexus-home { display: grid; gap: clamp(1rem, 2vw, 1.45rem); }
@@ -87,51 +87,39 @@
   isolation: isolate;
   overflow: hidden;
   display: grid;
-  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
-  align-items: center;
-  min-height: 14rem;
-  gap: clamp(1rem, 3.4vw, 2.5rem);
-  padding: clamp(1.2rem, 3.7vw, 2.6rem);
-  border: 1px solid #393650;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  min-height: 13rem;
+  padding: clamp(1.2rem, 3.4vw, 2.5rem);
+  border: 1px solid #36594f;
   border-radius: 1.05rem;
-  background: radial-gradient(ellipse at 99% 8%, #2e2549, transparent 68%), #191a29;
+  background: radial-gradient(ellipse at 100% 0%, #20483c, transparent 72%), #142a27;
 }
 .nexus-home-hero::before {
   content: "";
   position: absolute;
   inset: 0 0 0 35%;
   z-index: -1;
-  background-image: linear-gradient(#c7b4ff17 1px, transparent 1px), linear-gradient(90deg, #c7b4ff17 1px, transparent 1px);
+  background-image: linear-gradient(#9be9cb14 1px, transparent 1px), linear-gradient(90deg, #9be9cb14 1px, transparent 1px);
   background-size: 1.75rem 1.75rem;
   mask-image: linear-gradient(90deg, transparent, #000);
   pointer-events: none;
 }
 .nexus-home-intro { display: grid; justify-items: start; gap: 0.72rem; min-width: 0; }
-.nexus-home-intro:only-child { grid-column: 1 / -1; }
 .nexus-home-intro h2 {
   font-size: clamp(1.65rem, 3.7vw, 2.65rem);
   font-weight: 700;
   letter-spacing: -0.045em;
-  line-height: 1.05;
+  line-height: 1.15;
 }
-.nexus-home-intro p { color: #c6c6d8; max-width: 36ch; font-size: 1rem; line-height: 1.55; }
-.nexus-home-intro .nexus-primary { min-height: 2.75rem; margin-top: 0.35rem; padding-inline: 1rem; }
-.nexus-home-intro .nexus-primary svg { width: 1rem; height: 1rem; }
-.nexus-home-resume {
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 0.85rem;
-  padding: 1rem;
-  border: 1px solid #4a4163;
-  border-radius: 0.8rem;
-  background: #211e33;
-  text-align: start;
-  box-shadow: 0 8px 26px #08071340;
-  transition: background 150ms ease, border-color 150ms ease;
-}
-.nexus-home-resume:hover:not(:disabled) { background: #2b2540; border-color: #786c9c; }
-.nexus-home-resume:disabled, .nexus-home-row:disabled { cursor: default; opacity: 0.64; }
+.nexus-home-intro p { color: var(--nexus-muted); max-width: 46ch; font-size: 1rem; line-height: 1.55; }
+.nexus-home-intro .nexus-home-filename { overflow-wrap: anywhere; }
+.nexus-home-context { display: inline-flex; align-items: center; gap: 0.45rem; color: var(--nexus-muted); font-size: 0.87rem; }
+.nexus-home-context svg { color: var(--nexus-accent); width: 1rem; height: 1rem; }
+.nexus-home-actions { display: flex; flex-wrap: wrap; gap: 0.55rem; margin-top: 0.32rem; }
+.nexus-home-actions button { min-height: 2.75rem; padding-inline: 0.95rem; }
+.nexus-home-loading { color: var(--nexus-muted); }
+.nexus-home-row:disabled { cursor: default; opacity: 0.64; }
 
 .nexus-home-recent { display: grid; gap: inherit; grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); }
 .nexus-home-recent > :only-child { grid-column: 1 / -1; }
@@ -147,12 +135,12 @@
   border-bottom: 1px solid var(--nexus-edge);
 }
 .nexus-home-heading h2 { display: flex; align-items: center; gap: 0.6rem; font-size: 1.02rem; font-weight: 700; }
-.nexus-home-heading h2 svg { width: 1.05rem; height: 1.05rem; color: #a5a9bf; flex-shrink: 0; }
-.nexus-home-heading .nexus-utility { min-height: 2.2rem; padding-inline: 0.7rem; font-size: 0.82rem; }
+.nexus-home-heading h2 svg { width: 1.05rem; height: 1.05rem; color: var(--nexus-accent); flex-shrink: 0; }
+.nexus-home-heading button { min-height: 2.5rem; padding-inline: 0.7rem; font-size: 0.82rem; }
 .nexus-home-list { margin: 0; padding: 0; list-style: none; }
 .nexus-home-list li + li { border-top: 1px solid var(--nexus-edge); }
 .nexus-home-list li:last-child .nexus-home-row { border-radius: 0 0 0.9rem 0.9rem; }
-.nexus-home-row {
+.nexus-home-row, .nexus-dataset-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -168,15 +156,15 @@
   flex: 0 0 2.35rem;
   width: 2.35rem;
   height: 2.35rem;
-  border: 1px solid #3e365b;
+  border: 1px solid #35564d;
   border-radius: 0.55rem;
-  background: #2b2442;
-  color: #cec1ff;
+  background: #1b3932;
+  color: var(--nexus-accent);
 }
 .nexus-home-icon svg { width: 1.1rem; height: 1.1rem; }
 .nexus-home-item { display: grid; gap: 0.18rem; min-width: 0; color: var(--nexus-muted); font-size: 0.82rem; }
 .nexus-home-item strong { color: var(--nexus-ink); font-size: 0.9rem; font-weight: 650; overflow-wrap: anywhere; }
-.nexus-home-row-action { color: #d2c8ff; font-size: 0.85rem; font-weight: 650; }
+.nexus-home-row-action { color: var(--nexus-accent); font-size: 0.85rem; font-weight: 650; }
 .nexus-home-empty {
   display: grid;
   justify-items: center;
@@ -192,6 +180,9 @@
 .nexus-home-feedback { padding: 1rem 1.1rem; }
 
 .nexus-workspace-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 0.6rem; min-width: 0; }
+.nexus-dataset-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
+.nexus-app .nexus-dataset-delete { color: #ffc7cd; }
+.nexus-app .nexus-dataset-delete:hover:not(:disabled) { background: #3e282e; border-color: #82515a; }
 .nexus-import-review, .nexus-preview { display: grid; gap: 0.85rem; min-width: 0; }
 .nexus-import-review h2 { font-size: 1.2rem; font-weight: 700; }
 .nexus-import-review > label, .nexus-preview-columns label { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
@@ -223,7 +214,7 @@
   border-bottom: 1px solid var(--nexus-edge);
   overflow-wrap: anywhere;
 }
-.nexus-preview-scroll th { position: sticky; z-index: 1; top: 0; background: #202332; text-align: start; white-space: nowrap; }
+.nexus-preview-scroll th { position: sticky; z-index: 1; top: 0; background: #1b302f; text-align: start; white-space: nowrap; }
 .nexus-preview-scroll tr:last-child td { border-bottom: 0; }
 .nexus-chart-view { min-width: 0; max-width: 100%; }
 .nexus-chart-view > button { display: block; margin: 0 0 0.5rem auto; }
@@ -246,12 +237,30 @@
 @media (max-width: 56rem) {
   .nexus-app .nexus-layout { grid-template-columns: minmax(0, 1fr); gap: 1.15rem; }
   .nexus-app .nexus-sidebar { padding: 0; min-height: 0; }
+  .nexus-app .nexus-nav-primary { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.35rem; margin-bottom: 0.45rem; }
+  .nexus-app .nexus-nav-primary .nexus-nav-link {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.22rem;
+    min-height: 3.35rem;
+    padding: 0.4rem 0.2rem;
+    border-color: var(--nexus-edge);
+    background: var(--workspace-surface);
+    text-align: center;
+    font-size: 0.78rem;
+    line-height: 1.2;
+  }
+  .nexus-app .nexus-nav-primary .nexus-nav-link[aria-current="page"] { border-color: #3b6055; background: #1b3731; }
+  .nexus-app .nexus-nav-link .nexus-unread { position: absolute; inset: 0.2rem 0.22rem auto auto; font-size: 0.65rem; }
   .nexus-app .nexus-mobile-nav {
     display: flex;
     justify-content: flex-start;
     gap: 0.65rem;
     color: var(--nexus-ink);
     background: var(--workspace-surface);
+    border-color: var(--nexus-edge);
+    min-height: 2.75rem;
   }
   .nexus-app .nexus-sidebar[data-mobile-open="false"] .nexus-nav-body { display: none; }
   .nexus-app .nexus-nav-body {
@@ -261,15 +270,14 @@
     border-radius: 0.65rem;
     background: var(--workspace-surface);
   }
-  .nexus-app .nexus-nav-primary { margin-bottom: 0; }
-  .nexus-app .nexus-nav-primary .nexus-nav-link { border-color: transparent; text-align: start; }
-  .nexus-app .nexus-nav-primary .nexus-nav-link[aria-current="page"] { border-color: #41385e; }
-  .nexus-app .nexus-nav-groups { border: 0; border-top: 1px solid var(--nexus-edge); border-radius: 0; padding-inline: 0; padding-bottom: 0; }
+  .nexus-app .nexus-nav-groups { border: 0; margin: 0; padding: 0; }
   .nexus-app .nexus-content-heading[data-home="true"] { padding-bottom: 0.95rem; }
 }
 
 @media (max-width: 42rem) {
-  .nexus-home-hero, .nexus-home-recent { grid-template-columns: minmax(0, 1fr); }
+  .nexus-home-recent { grid-template-columns: minmax(0, 1fr); }
+  .nexus-dataset-row { grid-template-columns: auto minmax(0, 1fr); }
+  .nexus-dataset-row .nexus-dataset-actions { grid-column: 2; }
 }
 
 @media (max-width: 35rem) {
@@ -281,7 +289,6 @@
   .nexus-app .nexus-mark { width: 1.95rem; height: 1.95rem; border-radius: 0.55rem; }
   .nexus-app .nexus-top-action { min-width: 2rem; padding-inline: 0.4rem; }
   .nexus-app .nexus-language select { font-size: 0.8rem; padding-inline-start: 0.5rem; }
-  .nexus-app .nexus-top-action .nexus-unread { padding-inline: 0.3rem; }
   .nexus-app .nexus-avatar { flex-basis: 1.9rem; height: 1.9rem; }
   .nexus-workspace-actions { justify-content: flex-start; }
 }
