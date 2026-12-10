@@ -9,7 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.deps import get_current_user
+from app.deps import get_current_user, require_editor
 from app.services import monitoring
 
 router = APIRouter(prefix="/monitoring", tags=["monitoring"])
@@ -41,7 +41,11 @@ async def get_monitor_rules(user=Depends(get_current_user)):
         rules = await run_in_threadpool(monitoring.list_rules, user.id)
     except monitoring.MonitoringStorageError as error:
         _raise_monitoring_error(error)
-    return {"rules": rules, "poll_interval_seconds": monitoring.POLL_INTERVAL_SECONDS}
+    return {
+        "rules": rules,
+        "poll_interval_seconds": monitoring.POLL_INTERVAL_SECONDS,
+        "email_available": settings.alert_email_configured,
+    }
 
 
 @router.post("/preview")
@@ -58,14 +62,13 @@ async def preview_monitor_source(payload: MonitorPreviewRequest, user=Depends(ge
     return {"current_value": value}
 
 
-@router.post("/rules")
+@router.post("/rules", dependencies=[Depends(require_editor)])
 async def create_monitor_rule(payload: MonitorCreateRequest, user=Depends(get_current_user)):
-    if payload.email_enabled and not settings.smtp_configured:
+    if payload.email_enabled and not settings.alert_email_configured:
         raise HTTPException(
             status_code=503,
             detail=(
-                "Email alerts are not configured. Set SMTP_HOST, SMTP_USERNAME, "
-                "SMTP_PASSWORD, and SMTP_FROM_EMAIL on the backend."
+                "Email alerts are not configured. Set up Resend or SMTP on the backend."
             ),
         )
     try:
@@ -92,7 +95,7 @@ async def create_monitor_rule(payload: MonitorCreateRequest, user=Depends(get_cu
     return {"rule": rule}
 
 
-@router.delete("/rules/{rule_id}")
+@router.delete("/rules/{rule_id}", dependencies=[Depends(require_editor)])
 async def remove_monitor_rule(rule_id: str, user=Depends(get_current_user)):
     try:
         deleted = await run_in_threadpool(monitoring.delete_rule, rule_id, user.id)
