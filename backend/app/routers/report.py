@@ -13,16 +13,18 @@ until a version's approval_status is 'approved'.
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from pydantic import BaseModel
-import io
 
 from app.agents.report import generate_report_content
-from app.deps import get_current_user
+from app.deps import get_current_user, limit_analysis, require_editor
 from app.services.datasets import get_dataset_dataframe
+from app.services.presentation import PPTX_MEDIA_TYPE, render_presentation
 from app.services.report_charts import generate_report_charts
 from app.services.report_render import render_docx, render_pdf
 from app.services import report_versions
@@ -37,7 +39,8 @@ class GenerateReportRequest(BaseModel):
 
 
 class ExportReportRequest(BaseModel):
-    report: dict[str, Any]
+    report_id: str | None = None
+    report: dict[str, Any] | None = None
 
 
 class RejectReportRequest(BaseModel):
@@ -61,8 +64,8 @@ def _version_response(version: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@router.post("/generate")
-async def generate_report(payload: GenerateReportRequest, user=Depends(get_current_user)):
+@router.post("/generate", dependencies=[Depends(limit_analysis)])
+async def generate_report(payload: GenerateReportRequest, user=Depends(require_editor)):
     if not payload.analysis:
         raise HTTPException(status_code=400, detail="analysis payload is required")
 
@@ -71,6 +74,8 @@ async def generate_report(payload: GenerateReportRequest, user=Depends(get_curre
         dataframe = await run_in_threadpool(get_dataset_dataframe, payload.dataset_id, user.id)
         # FIXED: Wrapped chart generation too to avoid CPU blocking
         charts = await run_in_threadpool(generate_report_charts, dataframe)
+    except HTTPException:
+        raise
     except Exception as e:
         # Charts are a nice-to-have, never block report generation on them.
         print(f"Chart generation skipped: {e}")
@@ -103,7 +108,7 @@ async def get_versions(dataset_id: str, user=Depends(get_current_user)):
 
 
 @router.post("/{report_id}/approve")
-async def approve_report(report_id: str, user=Depends(get_current_user)):
+async def approve_report(report_id: str, user=Depends(require_editor)):
     try:
         # FIXED: Wrapped database call
         version = await run_in_threadpool(
@@ -115,7 +120,7 @@ async def approve_report(report_id: str, user=Depends(get_current_user)):
 
 
 @router.post("/{report_id}/reject")
-async def reject_report(report_id: str, payload: RejectReportRequest, user=Depends(get_current_user)):
+async def reject_report(report_id: str, payload: RejectReportRequest, user=Depends(require_editor)):
     if not payload.reason.strip():
         raise HTTPException(status_code=400, detail="A rejection reason is required")
     try:
@@ -129,7 +134,7 @@ async def reject_report(report_id: str, payload: RejectReportRequest, user=Depen
 
 
 @router.post("/{report_id}/resubmit")
-async def resubmit_report(report_id: str, payload: ResubmitReportRequest, user=Depends(get_current_user)):
+async def resubmit_report(report_id: str, payload: ResubmitReportRequest, user=Depends(require_editor)):
     """Edit the executive summary of a rejected (or any prior) report and
     resubmit it as a new pending version. The version being edited stays in
     history untouched."""
@@ -155,39 +160,40 @@ async def resubmit_report(report_id: str, payload: ResubmitReportRequest, user=D
     return _version_response(version)
 
 
-@router.post("/pdf")
-async def export_pdf(payload: ExportReportRequest, user=Depends(get_current_user)):
-    if payload.report.get("approval_status") != "approved":
-        raise HTTPException(status_code=400, detail="This report must be approved before it can be downloaded")
-
+def _export_report(payload: ExportReportRequest, user_id: str, extension: str, media_type: str, render):
+    report_id = payload.report_id or (payload.report or {}).get("id")
+    if not report_id:
+        raise HTTPException(422, "A saved report ID is required.")
     try:
-        # FIXED: PDF rendering is CPU heavy, wrapped it to prevent lag
-        pdf_bytes = await run_in_threadpool(render_pdf, payload.report)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"PDF export failed: {str(e)}")
-
-    filename = f"{payload.report.get('filename', 'report')}_report.pdf"
-    return StreamingResponse(
-        io.BytesIO(pdf_bytes),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        report_id = str(UUID(report_id))
+    except (TypeError, ValueError, AttributeError) as error:
+        raise HTTPException(422, "Provide a valid saved report ID.") from error
+    version = report_versions.get_version(report_id, user_id)
+    if not version:
+        raise HTTPException(404, "Report version not found.")
+    if version["approval_status"] != "approved":
+        raise HTTPException(403, "This report must be approved before it can be downloaded.")
+    content = version["content"]
+    filename = f"{content.get('filename', 'report')}_report.{extension}"
+    return Response(
+        content=render(content), media_type=media_type,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"},
     )
+
+
+@router.post("/pdf")
+def export_pdf(payload: ExportReportRequest, user=Depends(get_current_user)):
+    return _export_report(payload, user.id, "pdf", "application/pdf", render_pdf)
 
 
 @router.post("/docx")
-async def export_docx(payload: ExportReportRequest, user=Depends(get_current_user)):
-    if payload.report.get("approval_status") != "approved":
-        raise HTTPException(status_code=400, detail="This report must be approved before it can be downloaded")
-
-    try:
-        # FIXED: DOCX rendering wrapped to prevent lag
-        docx_bytes = await run_in_threadpool(render_docx, payload.report)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"DOCX export failed: {str(e)}")
-
-    filename = f"{payload.report.get('filename', 'report')}_report.docx"
-    return StreamingResponse(
-        io.BytesIO(docx_bytes),
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+def export_docx(payload: ExportReportRequest, user=Depends(get_current_user)):
+    return _export_report(
+        payload, user.id, "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document", render_docx,
     )
+
+
+@router.post("/pptx")
+def export_pptx(payload: ExportReportRequest, user=Depends(get_current_user)):
+    return _export_report(payload, user.id, "pptx", PPTX_MEDIA_TYPE, render_presentation)
