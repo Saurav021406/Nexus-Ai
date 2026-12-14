@@ -1,16 +1,24 @@
-import io
 import json
+import math
 import uuid
+from threading import Lock
 
 import pandas as pd
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException
+from fastapi.concurrency import run_in_threadpool
+from pydantic import BaseModel
 
-from app.deps import get_current_user
+from app.deps import get_current_user, require_editor
+from app.services.datasets import get_dataset_dataframe
+from app.services.date_columns import DateFormat, inspect_date_column
 from app.services.document_chunks import delete_document_chunks, ingest_document_chunks
 from app.services.document_extraction import ExtractionError, extract_document_text
+from app.services.rate_limiter import rate_limit
 from app.supabase_client import supabase_admin
+from app.services.upload_formats import DOCUMENT_EXTENSIONS, TABULAR_EXTENSIONS, read_archive, read_tabular
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
+_profile_lock = Lock()
 
 BUCKET_NAME = "datasets"
 # Was 25MB - raised to 100MB. Note: Supabase Storage buckets ALSO enforce
@@ -21,9 +29,7 @@ BUCKET_NAME = "datasets"
 # would still get rejected by Supabase itself before this check even runs
 # on a genuinely large file.
 MAX_FILE_SIZE_MB = 100
-TABULAR_EXTENSIONS = (".csv", ".xlsx", ".xls")
-DOCUMENT_EXTENSIONS = (".pdf", ".docx")
-ALLOWED_EXTENSIONS = TABULAR_EXTENSIONS + DOCUMENT_EXTENSIONS
+ALLOWED_EXTENSIONS = TABULAR_EXTENSIONS + DOCUMENT_EXTENSIONS + (".zip",)
 
 
 def _dtype_to_simple(dtype) -> str:
@@ -53,10 +59,8 @@ def analyze_csv(df: pd.DataFrame) -> dict:
         if _dtype_to_simple(series.dtype) == "numeric":
             desc = series.describe()
             col_info["stats"] = {
-                "mean": round(float(desc.get("mean", 0)), 2),
-                "min": round(float(desc.get("min", 0)), 2),
-                "max": round(float(desc.get("max", 0)), 2),
-                "std": round(float(desc.get("std", 0)), 2),
+                key: round(float(desc[key]), 2) if math.isfinite(desc[key]) else None
+                for key in ("mean", "min", "max", "std")
             }
         columns_info.append(col_info)
 
@@ -70,18 +74,18 @@ def analyze_csv(df: pd.DataFrame) -> dict:
     }
 
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(rate_limit("dataset_upload", 10, 60))])
 async def upload_dataset(
     file: UploadFile = File(...),
-    user=Depends(get_current_user),
+    user=Depends(require_editor),
 ):
     if not file.filename or not file.filename.lower().endswith(ALLOWED_EXTENSIONS):
         raise HTTPException(
             status_code=400,
-            detail="Only CSV, XLSX, PDF, or DOCX files are supported right now",
+            detail="Use CSV, XLSX, XLS, JSON, PDF, DOCX, PNG, JPEG, WebP, or ZIP.",
         )
 
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(MAX_FILE_SIZE_MB * 1024 * 1024 + 1)
     if len(raw_bytes) == 0:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
 
@@ -91,16 +95,40 @@ async def upload_dataset(
             status_code=400, detail=f"File too large ({size_mb:.1f}MB). Max is {MAX_FILE_SIZE_MB}MB."
         )
 
-    is_document = file.filename.lower().endswith(DOCUMENT_EXTENSIONS)
+    return await run_in_threadpool(process_upload, file.filename, raw_bytes, user.id)
 
-    if is_document:
-        analysis = await _handle_document_upload(file.filename, raw_bytes)
+
+def process_upload(filename: str, raw_bytes: bytes, user_id: str) -> dict:
+    stored_filename = filename
+    if filename.lower().endswith(".zip"):
+        try:
+            dataframe, extraction = read_archive(raw_bytes)
+        except (ValueError, OSError, RecursionError) as error:
+            raise HTTPException(400, "Could not import ZIP: " + str(error)) from error
+        if dataframe is not None:
+            if dataframe.empty:
+                raise HTTPException(400, "The ZIP contains no data rows.")
+            stored_filename = filename + ".json"
+            raw_bytes = dataframe.to_json(orient="records", date_format="iso", double_precision=15).encode("utf-8")
+            analysis = profile_dataframe(read_tabular(stored_filename, raw_bytes))
+        else:
+            analysis = document_profile(extraction)
+    elif filename.lower().endswith(DOCUMENT_EXTENSIONS):
+        try:
+            analysis = document_profile(extract_document_text(raw_bytes, filename))
+        except ExtractionError as error:
+            raise HTTPException(400, str(error)) from error
     else:
-        analysis = _handle_tabular_upload(file.filename, raw_bytes)
+        analysis = _handle_tabular_upload(filename, raw_bytes)
+    return store_dataset(filename, stored_filename, raw_bytes, analysis, user_id)
 
+
+def store_dataset(filename: str, stored_filename: str, raw_bytes: bytes, analysis: dict, user_id: str) -> dict:
+    if len(raw_bytes) > MAX_FILE_SIZE_MB * 1024 * 1024:
+        raise HTTPException(413, "The prepared dataset exceeds the 100 MB storage limit.")
     dataset_id = str(uuid.uuid4())
-    safe_filename = file.filename.replace("/", "_").replace("\\", "_")
-    storage_path = f"{user.id}/{dataset_id}_{safe_filename}"
+    safe_filename = stored_filename.replace("/", "_").replace("\\", "_")
+    storage_path = f"{user_id}/{dataset_id}_{safe_filename}"
 
     content_type_map = {
         ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -108,8 +136,14 @@ async def upload_dataset(
         ".csv": "text/csv",
         ".pdf": "application/pdf",
         ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".json": "application/json",
+        ".zip": "application/zip",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
     }
-    ext = "." + file.filename.lower().rsplit(".", 1)[-1]
+    ext = "." + stored_filename.lower().rsplit(".", 1)[-1]
     content_type = content_type_map.get(ext, "application/octet-stream")
 
     try:
@@ -125,8 +159,8 @@ async def upload_dataset(
         supabase_admin.table("datasets").insert(
             {
                 "id": dataset_id,
-                "user_id": user.id,
-                "filename": file.filename,
+                "user_id": user_id,
+                "filename": filename,
                 "storage_path": storage_path,
                 # row_count/column_count stay meaningful for tabular data;
                 # documents get 0 here since the real detail lives in `analysis`
@@ -137,27 +171,35 @@ async def upload_dataset(
                 "analysis": json.dumps(analysis),
             }
         ).execute()
-    except Exception as e:
-        # Don't fail the whole request if only the metadata save fails - the
-        # file is already safely in storage and we can still return analysis.
-        print(f"Warning: could not save dataset metadata: {e}")
+    except Exception as error:
+        try:
+            supabase_admin.storage.from_(BUCKET_NAME).remove([storage_path])
+        except Exception:
+            pass
+        raise HTTPException(502, "Could not save the dataset profile. Please try again.") from error
 
-    chunks_ingested = None
-    if is_document:
+    chunks_ingested = analysis.get("chunks_ingested")
+    if analysis["kind"] == "document":
         # Step 3 of the RAG design: chunk + embed + store, once, right now
         # at upload time - never at query time. Non-blocking: a failure
         # here (e.g. embedding model unavailable) shouldn't take down the
         # whole upload when the document itself is already safely stored -
         # the dataset just won't be searchable via RAG until re-ingested.
         try:
-            chunks_ingested = ingest_document_chunks(dataset_id, user.id, analysis["extracted_text"])
+            chunks_ingested = ingest_document_chunks(dataset_id, user_id, analysis["extracted_text"])
         except Exception as e:
             print(f"Warning: could not ingest document chunks for {dataset_id}: {e}")
             chunks_ingested = 0
+        try:
+            supabase_admin.table("datasets").update(
+                {"analysis": json.dumps({**analysis, "chunks_ingested": chunks_ingested})}
+            ).eq("id", dataset_id).eq("user_id", user_id).execute()
+        except Exception:
+            pass
 
     return {
         "dataset_id": dataset_id,
-        "filename": file.filename,
+        "filename": filename,
         "chunks_ingested": chunks_ingested,
         **analysis,
     }
@@ -166,14 +208,15 @@ async def upload_dataset(
 def _handle_tabular_upload(filename: str, raw_bytes: bytes) -> dict:
     is_excel = filename.lower().endswith((".xlsx", ".xls"))
     try:
-        if is_excel:
-            df = pd.read_excel(io.BytesIO(raw_bytes))
-        else:
-            df = pd.read_csv(io.BytesIO(raw_bytes))
-    except Exception:
-        file_type = "Excel" if is_excel else "CSV"
-        raise HTTPException(status_code=400, detail=f"Could not parse {file_type} file. Please check the format.")
+        df = read_tabular(filename, raw_bytes)
+    except Exception as error:
+        file_type = "Excel" if is_excel else filename.rsplit(".", 1)[-1].upper()
+        detail = " Use a JSON object or an array of records." if file_type == "JSON" else ""
+        raise HTTPException(400, f"Could not parse {file_type} file.{detail}") from error
+    return profile_dataframe(df)
 
+
+def profile_dataframe(df: pd.DataFrame) -> dict:
     if df.empty:
         raise HTTPException(status_code=400, detail="Uploaded file appears to be empty")
 
@@ -182,22 +225,16 @@ def _handle_tabular_upload(filename: str, raw_bytes: bytes) -> dict:
     return analysis
 
 
-async def _handle_document_upload(filename: str, raw_bytes: bytes) -> dict:
-    """Step 2 of the RAG design: extraction only, no chunking/embeddings
-    yet (that's Step 3 - services/document_extraction.py's own docstring
-    explains the scope split). The full extracted text is stored so a
-    later step can pick it up without re-parsing the file."""
-    try:
-        extraction = extract_document_text(raw_bytes, filename)
-    except ExtractionError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
+def document_profile(extraction: dict) -> dict:
     text = extraction["text"]
     return {
         "kind": "document",
         "document_type": extraction["document_type"],
         "page_count": extraction.get("page_count"),
         "paragraph_count": extraction.get("paragraph_count"),
+        "width": extraction.get("width"),
+        "height": extraction.get("height"),
+        "vision_used": extraction.get("vision_used"),
         "word_count": extraction["word_count"],
         "char_count": extraction["char_count"],
         "text_preview": text[:1000] + ("..." if len(text) > 1000 else ""),
@@ -225,16 +262,13 @@ async def list_datasets(limit: int = 10, user=Depends(get_current_user)):
         raise HTTPException(status_code=500, detail="Could not load your datasets. Please try again.")
 
 
-@router.get("/{dataset_id}")
-async def get_dataset(dataset_id: str, user=Depends(get_current_user)):
-    """Re-open a previously uploaded dataset using its saved analysis (no
-    need to re-parse the CSV). Ownership is enforced via the user_id filter."""
+def load_dataset_profile(dataset_id: str, user_id: str) -> tuple[dict, dict]:
     try:
         result = (
             supabase_admin.table("datasets")
             .select("id, filename, storage_path, analysis, user_id")
             .eq("id", dataset_id)
-            .eq("user_id", user.id)
+            .eq("user_id", user_id)
             .single()
             .execute()
         )
@@ -246,13 +280,21 @@ async def get_dataset(dataset_id: str, user=Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Dataset not found")
 
     try:
-        analysis = json.loads(dataset["analysis"]) if dataset.get("analysis") else None
+        analysis = dataset.get("analysis")
+        if isinstance(analysis, str):
+            analysis = json.loads(analysis)
     except Exception:
         analysis = None
 
-    if not analysis:
+    if not isinstance(analysis, dict) or not analysis:
         raise HTTPException(status_code=500, detail="This dataset's profile could not be loaded")
+    return dataset, analysis
 
+
+@router.get("/{dataset_id}")
+def get_dataset(dataset_id: str, user=Depends(get_current_user)):
+    """Re-open a previously uploaded dataset using its owner-scoped profile."""
+    dataset, analysis = load_dataset_profile(dataset_id, user.id)
     return {
         "dataset_id": dataset["id"],
         "filename": dataset["filename"],
@@ -260,8 +302,71 @@ async def get_dataset(dataset_id: str, user=Depends(get_current_user)):
     }
 
 
+class DateColumnChoice(BaseModel):
+    column: str
+    format: DateFormat
+
+
+class DateColumnUpdate(BaseModel):
+    mapping: DateColumnChoice | None
+
+
+def change_dataset_profile(dataset_id: str, user_id: str, change):
+    # Date and metric edits share the same profile. Keep their writes serialized
+    # within the backend worker so one cannot overwrite the other's changes.
+    with _profile_lock:
+        _, analysis = load_dataset_profile(dataset_id, user_id)
+        if analysis.get("kind") == "document":
+            raise HTTPException(400, "Profile settings apply to tabular datasets.")
+        result = change(analysis)
+        try:
+            saved = (
+                supabase_admin.table("datasets")
+                .update({"analysis": json.dumps(analysis)})
+                .eq("id", dataset_id)
+                .eq("user_id", user_id)
+                .execute()
+            )
+        except Exception as error:
+            raise HTTPException(502, "Could not save this dataset’s settings. Please try again.") from error
+        if not saved.data:
+            raise HTTPException(404, "Dataset not found.")
+        return result
+
+
+def _inspect_date_choice(dataset_id: str, user_id: str, choice: DateColumnChoice) -> dict:
+    dataframe = get_dataset_dataframe(dataset_id, user_id)
+    try:
+        return inspect_date_column(dataframe, choice.column, choice.format)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.post("/{dataset_id}/date-column/preview")
+def preview_date_column(dataset_id: str, choice: DateColumnChoice, user=Depends(get_current_user)):
+    return _inspect_date_choice(dataset_id, user.id, choice)
+
+
+@router.put("/{dataset_id}/date-column")
+def save_date_column(dataset_id: str, choice: DateColumnUpdate, user=Depends(require_editor)):
+    mapping = None
+    if choice.mapping is not None:
+        mapping = _inspect_date_choice(dataset_id, user.id, choice.mapping)
+        if mapping["distinct_dates"] < 2:
+            raise HTTPException(422, "The selected format must read at least two different dates.")
+
+    def change(profile):
+        if mapping is None:
+            profile.pop("date_mapping", None)
+        else:
+            profile["date_mapping"] = mapping
+        return {"date_mapping": mapping}
+
+    return change_dataset_profile(dataset_id, user.id, change)
+
+
 @router.delete("/{dataset_id}")
-async def delete_dataset(dataset_id: str, user=Depends(get_current_user)):
+async def delete_dataset(dataset_id: str, user=Depends(require_editor)):
     """Deletes both the stored file and its metadata row. Ownership is
     enforced - a user can only delete their own datasets."""
     try:
