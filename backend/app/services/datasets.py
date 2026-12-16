@@ -1,9 +1,9 @@
-import io
 import re
 
 import pandas as pd
 from fastapi import HTTPException
 from app.supabase_client import supabase_admin
+from app.services.upload_formats import STORED_DOCUMENT_EXTENSIONS, read_tabular
 
 BUCKET_NAME = "datasets"
 
@@ -59,7 +59,7 @@ def get_dataset_dataframe(dataset_id: str, user_id: str) -> pd.DataFrame:
     dataset = get_dataset_record(dataset_id, user_id)
 
     path_lower = dataset["storage_path"].lower()
-    if path_lower.endswith((".pdf", ".docx")):
+    if path_lower.endswith(STORED_DOCUMENT_EXTENSIONS):
         raise HTTPException(
             status_code=400,
             detail=(
@@ -75,16 +75,14 @@ def get_dataset_dataframe(dataset_id: str, user_id: str) -> pd.DataFrame:
         raise HTTPException(status_code=500, detail=f"Could not fetch dataset file: {e}")
 
     try:
-        if path_lower.endswith(".xlsx") or path_lower.endswith(".xls"):
-            return pd.read_excel(io.BytesIO(raw_bytes))
-        return pd.read_csv(io.BytesIO(raw_bytes))
+        return read_tabular(path_lower, raw_bytes)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Could not parse stored file: {e}")
 
 
 def is_document_dataset(dataset_id: str, user_id: str) -> bool:
     dataset = get_dataset_record(dataset_id, user_id)
-    return dataset["storage_path"].lower().endswith((".pdf", ".docx"))
+    return dataset["storage_path"].lower().endswith(STORED_DOCUMENT_EXTENSIONS)
 
 
 def get_document_text(dataset_id: str, user_id: str) -> str:
@@ -105,7 +103,7 @@ def get_document_text(dataset_id: str, user_id: str) -> str:
     dataset = result.data
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found")
-    if not dataset["storage_path"].lower().endswith((".pdf", ".docx")):
+    if not dataset["storage_path"].lower().endswith(STORED_DOCUMENT_EXTENSIONS):
         raise HTTPException(status_code=400, detail="This dataset is not a document.")
 
     try:
