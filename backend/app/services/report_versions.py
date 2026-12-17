@@ -55,10 +55,10 @@ def get_version(report_id: str, user_id: str) -> dict[str, Any] | None:
         .select("*")
         .eq("id", report_id)
         .eq("user_id", user_id)
-        .single()
+        .limit(1)
         .execute()
     )
-    return result.data
+    return result.data[0] if result.data else None
 
 
 def set_status(
