@@ -23,8 +23,9 @@ from collections import deque
 from fastapi import HTTPException
 
 _lock = threading.Lock()
-# (user_id, bucket) -> deque of request timestamps within the current window
-_requests: dict[tuple[str, str], deque] = {}
+# (user_id, bucket) -> window size and request timestamps
+_requests: dict[tuple[str, str], tuple[int, deque[float]]] = {}
+_next_cleanup = 0.0
 
 
 def check_and_record(user_id: str, bucket: str, max_requests: int, window_seconds: int) -> None:
@@ -34,17 +35,23 @@ def check_and_record(user_id: str, bucket: str, max_requests: int, window_second
     an endpoint, before any expensive work happens, so a rejected request
     costs nothing beyond the check itself.
     """
+    global _next_cleanup
     key = (user_id, bucket)
-    now = time.time()
+    now = time.monotonic()
     window_start = now - window_seconds
 
     with _lock:
-        timestamps = _requests.setdefault(key, deque())
+        if now >= _next_cleanup:
+            expired = [key for key, (window, entries) in _requests.items() if entries[-1] <= now - window]
+            for expired_key in expired:
+                del _requests[expired_key]
+            _next_cleanup = now + 60
+        _, timestamps = _requests.setdefault(key, (window_seconds, deque()))
 
         # Drop anything outside the current window - this is what makes
         # it a SLIDING window rather than a fixed one that resets all at
         # once (which would let a user burst right at the reset boundary).
-        while timestamps and timestamps[0] < window_start:
+        while timestamps and timestamps[0] <= window_start:
             timestamps.popleft()
 
         if len(timestamps) >= max_requests:
@@ -52,8 +59,7 @@ def check_and_record(user_id: str, bucket: str, max_requests: int, window_second
             raise HTTPException(
                 status_code=429,
                 detail=(
-                    f"Too many requests - limit is {max_requests} per {window_seconds}s for this "
-                    f"action. Try again in about {retry_after}s."
+                    f"Too many requests for this action. Try again in about {retry_after} seconds."
                 ),
                 headers={"Retry-After": str(retry_after)},
             )
@@ -83,5 +89,7 @@ def rate_limit(bucket: str, max_requests: int, window_seconds: int):
 
 def reset_all() -> None:
     """Test/debug helper - clears every bucket for every user."""
+    global _next_cleanup
     with _lock:
         _requests.clear()
+        _next_cleanup = 0.0
