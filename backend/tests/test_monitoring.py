@@ -1,11 +1,14 @@
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import app.routers.monitoring as monitoring_router
-from app.main import app
 from app.services import monitoring
+
+app = FastAPI()
+app.include_router(monitoring_router.router)
 
 
 class FakeUser:
@@ -172,7 +175,7 @@ def test_email_alert_uses_authenticated_account_address_and_starttls(monkeypatch
     monkeypatch.setattr(monitoring.settings, "smtp_from_email", "alerts@example.com")
     monkeypatch.setattr(monitoring.smtplib, "SMTP", FakeSMTP)
 
-    monitoring._send_alert_email(FakeUser.id, "High revenue", "Threshold crossed.")
+    monitoring._send_alert_email(FakeUser.id, "High revenue", "Threshold crossed.", "alert-1")
 
     assert sent["host"] == "smtp.example.com"
     assert sent["port"] == 587
@@ -183,128 +186,69 @@ def test_email_alert_uses_authenticated_account_address_and_starttls(monkeypatch
     assert sent["login"] == ("smtp-user", "smtp-password")
 
 
-def test_monitoring_fires_once_until_the_metric_returns_to_normal(monkeypatch):
+def test_resend_alert_uses_account_email_and_alert_id(monkeypatch):
+    sent = {}
+    lookup = SimpleNamespace(get_user_by_id=lambda user_id: SimpleNamespace(user=SimpleNamespace(email="user@example.com")))
+    monkeypatch.setattr(monitoring, "supabase_admin", SimpleNamespace(auth=SimpleNamespace(admin=lookup)))
+    monkeypatch.setattr(monitoring.settings, "resend_api_key", "test-key")
+    monkeypatch.setattr(monitoring.settings, "resend_from_email", "alerts@example.com")
+
+    def post(url, **options):
+        sent.update(url=url, **options)
+        return SimpleNamespace(raise_for_status=lambda: None)
+
+    monkeypatch.setattr(monitoring.httpx, "post", post)
+    monitoring._send_alert_email(FakeUser.id, "High revenue", "Threshold crossed.", "alert-1")
+    assert sent["url"] == "https://api.resend.com/emails"
+    assert sent["headers"]["Idempotency-Key"] == "nexus-monitoring-alert-1"
+    assert sent["json"] == {
+        "from": "alerts@example.com", "to": ["user@example.com"],
+        "subject": "Nexus AI alert: High revenue", "text": "Threshold crossed.",
+    }
+
+
+def test_monitoring_sends_email_only_for_an_alert_returned_by_the_transaction(monkeypatch):
+    sent = []
+    saved = []
+    evaluations = []
+    rule = {"id": "rule-1", "user_id": FakeUser.id, "name": "High revenue"}
+    alert = {
+        "id": "alert-1", "user_id": FakeUser.id, "rule_name": "High revenue",
+        "message": "Threshold crossed.", "email_status": "pending",
+    }
+
     class FakeSupabase:
-        def __init__(self):
-            self.inserted_alerts = []
-            self.rule_updates = []
+        def rpc(self, name, arguments):
+            assert name == "record_monitoring_evaluation"
+            assert arguments["p_user_id"] == FakeUser.id
+            assert arguments["p_rule_id"] == rule["id"]
+            assert arguments["p_checked_at"]
+            evaluations.append(arguments["p_value"])
+            return SimpleNamespace(execute=lambda: SimpleNamespace(data={
+                "rule": {**rule, "last_value": arguments["p_value"], "is_triggered": True},
+                "alert": alert if len(evaluations) == 1 else None,
+            }))
 
         def table(self, name):
-            return FakeQuery(self, name)
-
-    class FakeQuery:
-        def __init__(self, client, table):
-            self.client = client
-            self.table_name = table
-            self.payload = None
-
-        def insert(self, payload):
-            self.payload = payload
+            assert name == monitoring.ALERTS_TABLE
             return self
 
         def update(self, payload):
-            self.payload = payload
+            saved.append(payload)
             return self
 
         def eq(self, *_args):
             return self
 
         def execute(self):
-            if self.table_name == monitoring.ALERTS_TABLE:
-                self.client.inserted_alerts.append(self.payload)
-            else:
-                self.client.rule_updates.append(self.payload)
-            return SimpleNamespace(data=[self.payload])
+            return SimpleNamespace(data=saved)
 
-    client = FakeSupabase()
-    monkeypatch.setattr(monitoring, "supabase_admin", client)
-    rule = {
-        "id": "rule-1",
-        "user_id": FakeUser.id,
-        "name": "High revenue",
-        "source_table": "user_kpis",
-        "metric_column": "revenue",
-        "comparison": "above",
-        "threshold": 100,
-        "is_triggered": False,
-    }
+    monkeypatch.setattr(monitoring, "supabase_admin", FakeSupabase())
+    monkeypatch.setattr(monitoring, "_send_alert_email", lambda *args: sent.append(args))
 
-    triggered = monitoring.evaluate_rule(rule, 120)
-    monitoring.evaluate_rule(triggered, 130)
-    recovered = monitoring.evaluate_rule(triggered, 90)
-    monitoring.evaluate_rule(recovered, 110)
+    assert monitoring.evaluate_rule(rule, 120)["is_triggered"] is True
+    assert monitoring.evaluate_rule(rule, 130)["last_value"] == 130
 
-    assert len(client.inserted_alerts) == 2
-    assert [update["is_triggered"] for update in client.rule_updates] == [True, True, False, True]
-
-
-def test_email_opt_in_sends_on_trigger_and_records_delivery(monkeypatch):
-    class FakeSupabase:
-        def __init__(self):
-            self.alert_rows = []
-            self.alert_updates = []
-            self.auth = SimpleNamespace(
-                admin=SimpleNamespace(
-                    get_user_by_id=lambda user_id: SimpleNamespace(
-                        user=SimpleNamespace(email="user@example.com")
-                    )
-                )
-            )
-
-        def table(self, name):
-            return FakeQuery(self, name)
-
-    class FakeQuery:
-        def __init__(self, client, table_name):
-            self.client = client
-            self.table_name = table_name
-            self.operation = None
-            self.payload = None
-
-        def insert(self, payload):
-            self.operation = "insert"
-            self.payload = payload
-            return self
-
-        def update(self, payload):
-            self.operation = "update"
-            self.payload = payload
-            return self
-
-        def eq(self, *_args):
-            return self
-
-        def execute(self):
-            if self.table_name == monitoring.ALERTS_TABLE and self.operation == "insert":
-                row = {"id": "alert-1", **self.payload}
-                self.client.alert_rows.append(row)
-                return SimpleNamespace(data=[row])
-            if self.table_name == monitoring.ALERTS_TABLE:
-                self.client.alert_updates.append(self.payload)
-            return SimpleNamespace(data=[self.payload])
-
-    client = FakeSupabase()
-    email_calls = []
-    monkeypatch.setattr(monitoring, "supabase_admin", client)
-    monkeypatch.setattr(
-        monitoring,
-        "_send_alert_email",
-        lambda user_id, rule_name, text: email_calls.append((user_id, rule_name, text)),
-    )
-    rule = {
-        "id": "rule-1",
-        "user_id": FakeUser.id,
-        "name": "High revenue",
-        "source_table": "user_kpis",
-        "metric_column": "revenue",
-        "comparison": "above",
-        "threshold": 100,
-        "is_triggered": False,
-        "email_enabled": True,
-    }
-
-    monitoring.evaluate_rule(rule, 120)
-
-    assert email_calls and email_calls[0][:2] == (FakeUser.id, "High revenue")
-    assert client.alert_rows[0]["email_status"] == "pending"
-    assert client.alert_updates == [{"email_status": "sent"}]
+    assert evaluations == [120, 130]
+    assert sent == [(FakeUser.id, "High revenue", "Threshold crossed.", "alert-1")]
+    assert saved == [{"email_status": "sent"}]
