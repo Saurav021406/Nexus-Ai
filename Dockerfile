@@ -7,6 +7,7 @@ ARG VITE_SUPABASE_URL
 ARG VITE_SUPABASE_PUBLISHABLE_KEY
 ARG VITE_TURNSTILE_SITE_KEY
 ARG VITE_PUBLIC_SITE_URL
+ARG RENDER_EXTERNAL_URL
 ARG VERCEL_ENV
 ENV VITE_API_BASE_URL=/api
 ENV NEXUS_SERVE_API_SAME_ORIGIN=1
@@ -14,7 +15,8 @@ RUN if [ -f container-public.env ]; then \
       VERCEL_ENV=production node --env-file=container-public.env /usr/local/bin/npm run build; \
     else \
       test -n "$VITE_SUPABASE_URL" && test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" && \
-      test -n "$VITE_TURNSTILE_SITE_KEY" && npm run build; \
+      test -n "$VITE_TURNSTILE_SITE_KEY" && \
+      VITE_PUBLIC_SITE_URL="${VITE_PUBLIC_SITE_URL:-$RENDER_EXTERNAL_URL}" npm run build; \
     fi
 
 FROM python:3.11-slim-bookworm

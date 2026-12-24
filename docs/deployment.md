@@ -29,6 +29,15 @@ If Vercel's CLI container builder omits the Docker build arguments, set the four
 
 Before promoting the container deployment, verify `/api/health`, sign in with a test account, and verify an authenticated scheduler run in Vercel. Test uploads, reports, and AutoML with representative data. The Import data screen sends files above 4 MB directly to private Supabase Storage, within the Storage project's upload limits. AutoML batch prediction CSV uploads are still subject to Vercel's request-body limit.
 
+## Render Free demo
+
+Deploy the `codex/nexus-ai-render-demo` branch as a Render Blueprint. The root `render.yaml` provisions a single **Free** Docker web service. The Docker build serves the frontend and FastAPI under one origin and uses Render’s HTTPS service URL for the sitemap and social previews. Set `VITE_PUBLIC_SITE_URL` if a verified custom domain should be the public origin.
+
+1. Enter the existing Supabase URL and public key for both the backend and the frontend. Set the server-only Supabase service-role key and the public Turnstile site key in the Render dashboard. Add the existing AI provider keys as runtime environment variables.
+2. After Render assigns the URL, add its exact hostname to the Cloudflare Turnstile widget. Add the HTTPS origin and the `/?mode=reset-password` redirect to Supabase Auth. Keep existing sign-in redirects during verification. For a custom domain, verify the Render service before switching DNS.
+3. Check `/api/health`, sign in, and test an AI response with a small test dataset. Send a signup or password recovery email through Supabase and confirm receipt. Supabase continues to send Auth emails using its own SMTP configuration.
+4. Render Free blocks SMTP egress from the app. For monitoring emails, set the existing `RESEND_API_KEY` and `RESEND_FROM_EMAIL` when a verified Resend sending domain is available. Render Free can sleep when idle, so the app’s monitoring loop runs while the service is awake. Use small datasets for the demo and verify AutoML and document indexing against the Free instance’s memory limit.
+
 ## Optional Clerk and Resend migration
 
 - Keep the current Supabase login working while staging Clerk. Set each imported Clerk user's `external_id` to the existing Supabase user UUID. From `backend`, run `python -m scripts.verify_clerk_mapping` with the staging `CLERK_SECRET_KEY` in the shell environment. It reports missing or duplicate mappings, unknown external IDs, and mismatches in previously verified email addresses. The UUID owns datasets and storage objects, and the existing backend uses Supabase Auth for roles, deletion, and database connector credentials. Test ownership, role checks, revocation, account deletion, and MFA in staging before cutting over.

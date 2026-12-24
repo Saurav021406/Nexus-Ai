@@ -2,7 +2,8 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "git": {
     "deploymentEnabled": {
-      "codex/nexus-ai-security-checkpoint": false
+      "codex/nexus-ai-security-checkpoint": false,
+      "codex/nexus-ai-render-demo": false
     }
   },
   "framework": "vite",
