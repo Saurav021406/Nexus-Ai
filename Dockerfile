@@ -13,6 +13,8 @@ ENV VITE_API_BASE_URL=/api
 ENV NEXUS_SERVE_API_SAME_ORIGIN=1
 RUN if [ -f container-public.env ]; then \
       VERCEL_ENV=production node --env-file=container-public.env /usr/local/bin/npm run build; \
+    elif [ -z "$VITE_SUPABASE_URL$VITE_SUPABASE_PUBLISHABLE_KEY$VITE_TURNSTILE_SITE_KEY" ]; then \
+      VITE_RUNTIME_PUBLIC_CONFIG=1 npm run build; \
     else \
       test -n "$VITE_SUPABASE_URL" && test -n "$VITE_SUPABASE_PUBLISHABLE_KEY" && \
       test -n "$VITE_TURNSTILE_SITE_KEY" && \

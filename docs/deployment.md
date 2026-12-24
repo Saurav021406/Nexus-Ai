@@ -38,6 +38,14 @@ Deploy the `codex/nexus-ai-render-demo` branch as a Render Blueprint. The root `
 3. Check `/api/health`, sign in, and test an AI response with a small test dataset. Send a signup or password recovery email through Supabase and confirm receipt. Supabase continues to send Auth emails using its own SMTP configuration.
 4. Render Free blocks SMTP egress from the app. For monitoring emails, set the existing `RESEND_API_KEY` and `RESEND_FROM_EMAIL` when a verified Resend sending domain is available. Render Free can sleep when idle, so the app’s monitoring loop runs while the service is awake. Use small datasets for the demo and verify AutoML and document indexing against the Free instance’s memory limit.
 
+## Blitz Free demo
+
+Use the public repository and select the `codex/nexus-ai-blitz-demo` branch. Choose the web app option so Blitz assigns a public HTTPS address. The Dockerfile listens on the platform's `PORT` and the frontend calls the backend through `/api`.
+
+Configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or the legacy anon key), `SUPABASE_SERVICE_ROLE_KEY`, `VITE_TURNSTILE_SITE_KEY` and the existing AI provider key in the app's Environment settings. The build can run before these values are entered. At runtime the browser receives the public Supabase URL and key and the Turnstile site key. Keep the service-role key and AI provider keys in the host's environment settings.
+
+Add the assigned hostname to Turnstile and add the HTTPS origin and password recovery redirect to Supabase Auth before testing login. Blitz Free can sleep when idle. Visit the public page in a browser to wake it before testing the API. Supabase sends its Auth emails independently of the web host.
+
 ## Optional Clerk and Resend migration
 
 - Keep the current Supabase login working while staging Clerk. Set each imported Clerk user's `external_id` to the existing Supabase user UUID. From `backend`, run `python -m scripts.verify_clerk_mapping` with the staging `CLERK_SECRET_KEY` in the shell environment. It reports missing or duplicate mappings, unknown external IDs, and mismatches in previously verified email addresses. The UUID owns datasets and storage objects, and the existing backend uses Supabase Auth for roles, deletion, and database connector credentials. Test ownership, role checks, revocation, account deletion, and MFA in staging before cutting over.

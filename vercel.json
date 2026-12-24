@@ -21,7 +21,8 @@
   "git": {
     "deploymentEnabled": {
       "codex/nexus-ai-security-checkpoint": false,
-      "codex/nexus-ai-render-demo": false
+      "codex/nexus-ai-render-demo": false,
+      "codex/nexus-ai-blitz-demo": false
     }
   }
 }

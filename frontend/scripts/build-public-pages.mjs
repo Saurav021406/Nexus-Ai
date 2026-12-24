@@ -3,8 +3,11 @@ import { dirname, join } from 'node:path'
 import { loadEnv } from 'vite'
 
 const pages = JSON.parse(await readFile(new URL('../src/lib/publicPages.json', import.meta.url), 'utf8'))
-const template = await readFile('dist/index.html', 'utf8')
+const pageHtml = await readFile('dist/index.html', 'utf8')
 const env = loadEnv('production', process.cwd())
+const template = env.VITE_RUNTIME_PUBLIC_CONFIG === '1'
+  ? pageHtml.replace('</head>', '  <script src="/runtime-config.js"></script>\n  </head>')
+  : pageHtml
 const configuredUrl = env.VITE_PUBLIC_SITE_URL?.trim()
 const siteUrl = configuredUrl ? new URL(configuredUrl) : null
 if (siteUrl && (siteUrl.protocol !== 'https:' || siteUrl.pathname !== '/' ||

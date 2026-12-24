@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim()
+const siteKey = (window.nexusPublicConfig?.turnstileSiteKey || import.meta.env.VITE_TURNSTILE_SITE_KEY)?.trim()
 export const turnstileEnabled = Boolean(siteKey)
 
 type TurnstileClient = {
