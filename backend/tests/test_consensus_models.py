@@ -127,6 +127,37 @@ def test_nvidia_retries_with_larger_budget_when_reasoning_uses_output_limit(monk
     assert token_limits == [128, 512]
 
 
+@pytest.mark.parametrize("route_available", [True, False])
+def test_nvidia_text_prefers_free_route_with_direct_fallback(monkeypatch, route_available):
+    calls = []
+    model = "nvidia/nemotron-3.5-lightning:free"
+
+    class FakeOpenAI:
+        def __init__(self, *, base_url, **kwargs):
+            self.base_url = base_url
+            self.chat = SimpleNamespace(
+                completions=SimpleNamespace(create=self.create_completion)
+            )
+
+        def create_completion(self, **kwargs):
+            calls.append((self.base_url, kwargs))
+            content = "answer" if route_available or self.base_url != "https://openrouter.ai/api/v1" else None
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+    monkeypatch.setattr(consensus, "OpenAI", FakeOpenAI)
+    monkeypatch.setattr(consensus.settings, "openrouter_api_key", "test-key")
+    monkeypatch.setattr(consensus.settings, "nvidia_api_key", "test-key")
+    monkeypatch.setattr(consensus.settings, "nvidia_openrouter_model", model)
+
+    assert consensus._call_nvidia("test prompt", 0.1, 256) == "answer"
+    assert calls[0][1]["model"] == model
+    assert calls[0][1]["extra_body"]["provider"]["max_price"] == {"prompt": 0, "completion": 0}
+    expected = ["https://openrouter.ai/api/v1"]
+    if not route_available:
+        expected.append("https://integrate.api.nvidia.com/v1")
+    assert [base_url for base_url, _ in calls] == expected
+
+
 def test_gemma_timeout_is_not_retried_in_parallel_consensus(monkeypatch):
     calls = 0
 

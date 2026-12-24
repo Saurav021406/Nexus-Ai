@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     openrouter_api_key: str = ""
     nvidia_api_key: str = ""
     nvidia_text_model: str = ""
+    nvidia_openrouter_model: str = ""
     groq_api_key: str = ""
     windmill_base_url: str = ""
     windmill_token: str = ""

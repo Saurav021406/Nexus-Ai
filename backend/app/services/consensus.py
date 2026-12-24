@@ -47,7 +47,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
-from openai import OpenAI
+from openai import APIError, OpenAI
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -88,7 +88,7 @@ def _nvidia_client() -> OpenAI:
     return OpenAI(base_url="https://integrate.api.nvidia.com/v1", api_key=settings.nvidia_api_key, timeout=20, max_retries=0)
 
 
-def _gemma_client() -> OpenAI:
+def _openrouter_client() -> OpenAI:
     return OpenAI(
         base_url="https://openrouter.ai/api/v1",
         api_key=settings.openrouter_api_key,
@@ -124,6 +124,21 @@ def _call_groq(prompt: str, temperature: float, max_tokens: int) -> str:
 
 
 def _call_nvidia(prompt: str, temperature: float, max_tokens: int) -> str:
+    openrouter_model = settings.nvidia_openrouter_model
+    if openrouter_model.startswith("nvidia/") and openrouter_model.endswith(":free") and settings.openrouter_api_key:
+        try:
+            completion = _openrouter_client().chat.completions.create(
+                model=openrouter_model,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=temperature,
+                max_tokens=max_tokens,
+                extra_body={"provider": {"max_price": {"prompt": 0, "completion": 0}}},
+            )
+            return _response_text(completion, "NVIDIA via OpenRouter")
+        except (APIError, ValueError):
+            # Route the same text task through NVIDIA directly if the free route is busy.
+            pass
+
     client = _nvidia_client()
 
     def request(token_limit: int):
@@ -146,7 +161,7 @@ def _call_nvidia(prompt: str, temperature: float, max_tokens: int) -> str:
 
 
 def _call_gemma(prompt: str, temperature: float, max_tokens: int) -> str:
-    completion = _gemma_client().chat.completions.create(
+    completion = _openrouter_client().chat.completions.create(
         model=GEMMA_MODEL_NAME,
         messages=[{"role": "user", "content": prompt}],
         temperature=min(temperature, 1.0),
