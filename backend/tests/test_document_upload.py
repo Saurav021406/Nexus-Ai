@@ -3,10 +3,12 @@ import types
 
 import pytest
 from docx import Document
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
+from app.deps import get_current_user
 import app.routers.upload as upload_router
 import app.services.datasets as datasets_module
 
@@ -80,65 +82,62 @@ class _FakeSupabase:
         return _FakeTable()
 
 
-class _FakeUploadFile:
-    def __init__(self, filename: str, content: bytes):
-        self.filename = filename
-        self._content = content
-
-    async def read(self, size: int = -1):
-        return self._content if size < 0 else self._content[:size]
-
-
-class _FakeUser:
-    id = "u1"
-
-
 @pytest.fixture
-def fake_supabase(monkeypatch):
+def upload_client(monkeypatch):
     fake = _FakeSupabase()
     _FakeTable.rows = {}
     monkeypatch.setattr(upload_router, "supabase_admin", fake)
-    return fake
+    app = FastAPI()
+    app.include_router(upload_router.router)
+    app.dependency_overrides[get_current_user] = lambda: types.SimpleNamespace(
+        id="u1", app_metadata={"nexus_role": "analyst"},
+    )
+    with TestClient(app) as client:
+        yield client
 
 
-async def test_pdf_upload_extracts_text_and_marks_kind_document(fake_supabase):
+def test_pdf_upload_extracts_text_and_marks_kind_document(upload_client):
     pdf_bytes = _make_test_pdf("REFUND POLICY: 30 day window.")
-    result = await upload_router.upload_dataset(_FakeUploadFile("policy.pdf", pdf_bytes), _FakeUser())
+    response = upload_client.post("/datasets/upload", files={"file": ("policy.pdf", pdf_bytes)})
 
+    assert response.status_code == 200
+    result = response.json()
     assert result["kind"] == "document"
     assert result["document_type"] == "pdf"
     assert "REFUND POLICY" in result["extracted_text"]
     assert result["page_count"] == 1
 
 
-async def test_docx_upload_extracts_text_and_marks_kind_document(fake_supabase):
+def test_docx_upload_extracts_text_and_marks_kind_document(upload_client):
     docx_bytes = _make_test_docx("Employee Handbook: vacation is 20 days.")
-    result = await upload_router.upload_dataset(_FakeUploadFile("handbook.docx", docx_bytes), _FakeUser())
+    response = upload_client.post("/datasets/upload", files={"file": ("handbook.docx", docx_bytes)})
 
+    assert response.status_code == 200
+    result = response.json()
     assert result["kind"] == "document"
     assert result["document_type"] == "docx"
     assert "Employee Handbook" in result["extracted_text"]
 
 
-async def test_csv_upload_still_works_unchanged(fake_supabase):
+def test_csv_upload_still_works_unchanged(upload_client):
     csv_bytes = b"region,revenue\nNorth,1000\nSouth,1500\n"
-    result = await upload_router.upload_dataset(_FakeUploadFile("sales.csv", csv_bytes), _FakeUser())
+    response = upload_client.post("/datasets/upload", files={"file": ("sales.csv", csv_bytes)})
 
+    assert response.status_code == 200
+    result = response.json()
     assert result["kind"] == "tabular"
     assert result["row_count"] == 2
     assert result["column_count"] == 2
 
 
-async def test_corrupt_pdf_upload_returns_clean_400_not_a_crash(fake_supabase):
-    with pytest.raises(HTTPException) as exc_info:
-        await upload_router.upload_dataset(_FakeUploadFile("fake.pdf", b"not a real pdf"), _FakeUser())
-    assert exc_info.value.status_code == 400
+def test_corrupt_pdf_upload_returns_clean_400_not_a_crash(upload_client):
+    response = upload_client.post("/datasets/upload", files={"file": ("fake.pdf", b"not a real pdf")})
+    assert response.status_code == 400
 
 
-async def test_unsupported_file_extension_is_rejected(fake_supabase):
-    with pytest.raises(HTTPException) as exc_info:
-        await upload_router.upload_dataset(_FakeUploadFile("notes.txt", b"hello"), _FakeUser())
-    assert exc_info.value.status_code == 400
+def test_unsupported_file_extension_is_rejected(upload_client):
+    response = upload_client.post("/datasets/upload", files={"file": ("notes.txt", b"hello")})
+    assert response.status_code == 400
 
 
 def test_document_dataset_is_rejected_by_the_tabular_pipeline(monkeypatch):
