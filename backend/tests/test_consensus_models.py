@@ -6,24 +6,33 @@ from app.services import consensus
 
 
 @pytest.mark.parametrize(
-    ("provider_call", "expected_model", "expected_base_url", "key_name"),
+    ("provider_call", "expected_model", "expected_base_url", "key_name", "nvidia_override"),
     [
         (
             consensus._call_nvidia,
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "https://integrate.api.nvidia.com/v1",
             "nvidia_api_key",
+            "",
+        ),
+        (
+            consensus._call_nvidia,
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "https://integrate.api.nvidia.com/v1",
+            "nvidia_api_key",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
         ),
         (
             consensus._call_gemma,
             "google/gemma-4-26b-a4b-it:free",
             "https://openrouter.ai/api/v1",
             "openrouter_api_key",
+            "",
         ),
     ],
 )
 def test_provider_calls_use_expected_catalog_models(
-    monkeypatch, provider_call, expected_model, expected_base_url, key_name
+    monkeypatch, provider_call, expected_model, expected_base_url, key_name, nvidia_override
 ):
     request = {}
     client_config = {}
@@ -44,6 +53,7 @@ def test_provider_calls_use_expected_catalog_models(
 
     monkeypatch.setattr(consensus, "OpenAI", FakeOpenAI)
     monkeypatch.setattr(consensus.settings, key_name, "test-key")
+    monkeypatch.setattr(consensus.settings, "nvidia_text_model", nvidia_override)
 
     assert provider_call("prompt", 0.2, 50) == "answer"
     assert request["model"] == expected_model

@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openrouter_api_key: str = ""
     nvidia_api_key: str = ""
+    nvidia_text_model: str = ""
     groq_api_key: str = ""
     windmill_base_url: str = ""
     windmill_token: str = ""

@@ -128,7 +128,7 @@ def _call_nvidia(prompt: str, temperature: float, max_tokens: int) -> str:
 
     def request(token_limit: int):
         return client.chat.completions.create(
-            model=NVIDIA_MODEL_NAME,
+            model=settings.nvidia_text_model or NVIDIA_MODEL_NAME,
             messages=[{"role": "user", "content": prompt}],
             temperature=temperature,
             top_p=0.95,
