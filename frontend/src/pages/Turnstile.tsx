@@ -12,7 +12,7 @@ type TurnstileClient = {
     callback: (token: string) => void
     'expired-callback': () => void
     'timeout-callback': () => void
-    'error-callback': () => void
+    'error-callback': (code: string) => void
   }): string
   remove(id: string): void
 }
@@ -47,7 +47,7 @@ function loadTurnstile() {
 
 export default function Turnstile({ attempt, onToken }: { attempt: number; onToken: (token?: string) => void }) {
   const container = useRef<HTMLDivElement>(null)
-  const [status, setStatus] = useState<'pending' | 'ready' | 'failed'>('pending')
+  const [status, setStatus] = useState<'pending' | 'ready' | 'failed' | 'unconfigured'>('pending')
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
@@ -57,10 +57,10 @@ export default function Turnstile({ attempt, onToken }: { attempt: number; onTok
     let cleanup: (() => void) | undefined
     setStatus('pending')
     onToken(undefined)
-    function failed() {
+    function failed(code?: unknown) {
       if (!active) return
       onToken(undefined)
-      setStatus('failed')
+      setStatus(String(code) === '110200' ? 'unconfigured' : 'failed')
     }
     void loadTurnstile().then(client => {
       if (!active) return
@@ -94,6 +94,10 @@ export default function Turnstile({ attempt, onToken }: { attempt: number; onTok
     {status === 'failed' && <p className="nexus-warning" role="alert">
       The security check didn’t load.{' '}
       <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
+    </p>}
+    {status === 'unconfigured' && <p className="nexus-warning" role="alert">
+      Email sign-in is unavailable until security verification is configured for this address.{' '}
+      <a className="underline" href="/contact">Contact support</a>
     </p>}
   </div>
 }

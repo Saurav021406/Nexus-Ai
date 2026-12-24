@@ -5,8 +5,9 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import Response
+from fastapi.responses import RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from app.config import settings
 from app.main import app as api, lifespan
@@ -16,6 +17,15 @@ frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 # The parent owns the lifespan because mounted ASGI apps don't run their own.
 site = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 site.mount("/api", api)
+
+
+class PublicFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if isinstance(response, RedirectResponse):
+            # Directory pages need no redirect through the host's HTTP proxy.
+            return await super().get_response(os.path.join(path, "index.html"), scope)
+        return response
 
 
 def is_public_supabase_key(key: str) -> bool:
@@ -53,6 +63,6 @@ def runtime_public_config():
 
 site.mount(
     "/",
-    GZipMiddleware(StaticFiles(directory=frontend, html=True), minimum_size=1024),
+    GZipMiddleware(PublicFiles(directory=frontend, html=True), minimum_size=1024),
     name="frontend",
 )
