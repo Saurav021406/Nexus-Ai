@@ -69,7 +69,7 @@ flowchart LR
     API["FastAPI"]
     Data["Supabase Postgres and Storage"]
     AI["Configured AI providers"]
-    Schedule["Vercel schedule"]
+    Schedule["Monitoring loop"]
 
     UI --> Auth
     UI --> API
@@ -80,5 +80,5 @@ flowchart LR
 
 - **Frontend** uses React, TypeScript, Vite, and Plotly.
 - **Backend** uses FastAPI and Python, with pandas and scikit-learn for data processing and modeling.
-- **Deployment** uses Vercel for the frontend and FastAPI container. The workspace reaches the backend through the frontend's same-origin `/api` route. [Live API health](https://nexus-ai-saurav-demo.vercel.app/api/health)
+- **Deployment** uses one Docker service on Blitz Free for the frontend and FastAPI. The workspace reaches the backend through the frontend's same-origin `/api` route. [Live API health](https://workspace.nexusai.prod.page/api/health)
 - **Account and data controls** use Supabase Auth, server-side role and ownership checks, private Storage, and Cloudflare Turnstile for bot protection on email authentication.

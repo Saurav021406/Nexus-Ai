@@ -40,11 +40,13 @@ Deploy the `codex/nexus-ai-render-demo` branch as a Render Blueprint. The root `
 
 ## Blitz Free demo
 
-Use the public repository and select the `codex/nexus-ai-blitz-demo` branch. Choose the web app option so Blitz assigns a public HTTPS address. The Dockerfile listens on the platform's `PORT` and the frontend calls the backend through `/api`.
+Use the public repository and select the `codex/nexus-ai-blitz-demo` branch. The demo runs at [workspace.nexusai.prod.page](https://workspace.nexusai.prod.page/). Choose the web app option so Blitz assigns a public HTTPS address when reproducing the deployment. The Dockerfile listens on the platform's `PORT` and the frontend calls the backend through `/api`.
 
 Configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or the legacy anon key), `SUPABASE_SERVICE_ROLE_KEY`, `VITE_TURNSTILE_SITE_KEY` and the existing AI provider key in the app's Environment settings. The build can run before these values are entered. At runtime the browser receives the public Supabase URL and key and the Turnstile site key. Keep the service-role key and AI provider keys in the host's environment settings.
 
-Add the assigned hostname to Turnstile and add the HTTPS origin and password recovery redirect to Supabase Auth before testing login. Blitz Free can sleep when idle. Visit the public page in a browser to wake it before testing the API. Supabase sends its Auth emails independently of the web host.
+Add `workspace.nexusai.prod.page` to the Cloudflare Turnstile widget. In Supabase Auth URL Configuration, set the Site URL to `https://workspace.nexusai.prod.page` and add that origin and `https://workspace.nexusai.prod.page/?mode=reset-password` to the redirect list. Verify a test recovery link lands on the new host.
+
+Blitz Free sleeps after 30 minutes without visitors. Open the public page in a browser to wake it before testing the API. Monitoring runs while the backend is awake. Supabase sends signup and recovery emails independently of Blitz. Verify delivery to a test mailbox after configuring Supabase SMTP.
 
 ## Optional Clerk and Resend migration
 

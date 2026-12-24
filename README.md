@@ -3,13 +3,13 @@
 <p align="center">Import a dataset, answer questions about it, and turn the findings into reports.</p>
 
 <p align="center">
-  <a href="https://nexus-ai-saurav-demo.vercel.app/"><strong>Open live demo</strong></a>
+  <a href="https://workspace.nexusai.prod.page/"><strong>Open live demo</strong></a>
   · <a href="docs/development.md">Developer guide</a>
   · <a href="docs/deployment.md">Deployment</a>
 </p>
 
 <p align="center">
-  <a href="https://nexus-ai-saurav-demo.vercel.app/">
+  <a href="https://workspace.nexusai.prod.page/">
     <img src="docs/images/workspace.jpg" width="960" alt="Nexus AI Visualize workspace with a monthly revenue chart using fictional retail data">
   </a>
   <br>
@@ -24,10 +24,10 @@
 
 ## Run it locally
 
-The [demo branch](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-vercel-demo) contains the code running on Vercel. The [developer guide](docs/development.md) covers Python 3.11, Node.js 22.12+, Supabase setup, and tests.
+The [demo branch](https://github.com/Saurav021406/Nexus-Ai/tree/codex/nexus-ai-blitz-demo) contains the code running on Blitz Free. The first visit after a quiet period can take a moment. The [developer guide](docs/development.md) covers Python 3.11, Node.js 22.12+, Supabase setup, and tests.
 
 ```bash
-git clone --branch codex/nexus-ai-vercel-demo https://github.com/Saurav021406/Nexus-Ai.git
+git clone --branch codex/nexus-ai-blitz-demo https://github.com/Saurav021406/Nexus-Ai.git
 cd Nexus-Ai
 ```
 
