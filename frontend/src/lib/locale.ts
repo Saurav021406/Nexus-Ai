@@ -1,0 +1,90 @@
+export const locales = {
+  en: { label: 'English', speech: 'en-US' },
+  hi: { label: 'हिन्दी', speech: 'hi-IN' },
+  es: { label: 'Español', speech: 'es-ES' },
+}
+
+export type Locale = keyof typeof locales
+
+const en = {
+  workspace: 'Data workspace', tools: 'Workspace tools', language: 'Language', signOut: 'Sign out',
+  upload: 'Import data', profile: 'Data profile', clean: 'Clean data', eda: 'Explore data', visualize: 'Visualize',
+  analysis: 'AI analysis', agent: 'Multi-agent', chat: 'Ask your data', forecast: 'Forecast', automl: 'AutoML',
+  'root-cause': 'Root cause', recommendations: 'Recommendations', meeting: 'Meeting intelligence',
+  email: 'Email generator', monitoring: 'Live monitoring', history: 'Dataset history', usage: 'Usage',
+  'audit-logs': 'Audit logs', team: 'Team access',
+  dataTools: 'Prepare data', analysisTools: 'Analyze', createTools: 'Create', operationsTools: 'Operations',
+  alerts: 'Alerts',
+  help: 'Import a source to explore it, ask questions, or build a report.',
+  load: 'Loading workspace…', activeDataset: 'Active source', noDataset: 'No active dataset',
+  drop: 'Drop a file here', browse: 'Browse files', or: 'or', importing: 'Importing and profiling…',
+  formats: 'CSV, Excel, JSON, PDF, Word, images and ZIP',
+  importDb: 'Import from Supabase', dbSource: 'Choose a database view',
+  noSources: 'No database views have been configured.', snapshot: 'Import snapshot',
+  datasetUnavailable: 'Load a compatible dataset first', mic: 'Dictate', stop: 'Stop', read: 'Read reply',
+  autoSpeak: 'Read replies aloud', voiceError: 'Voice input was unavailable. Check your microphone settings or type your question.',
+  question: 'Ask a question about this dataset…', ask: 'Ask', thinking: 'Thinking…', role: 'Role',
+  admin: 'Admin', analyst: 'Analyst', viewer: 'Viewer',
+  readOnly: 'Your account has viewer access. Open an existing source from dataset history.',
+  newAlert: 'New monitoring alert', powerPoint: 'Download PowerPoint', presentations: 'PowerPoint',
+  deckTopic: 'Presentation topic', deckNotes: 'Source notes', slideCount: 'Slides including cover',
+  deckHelp: 'Use your notes to generate an editable PowerPoint deck.',
+  generateDeck: 'Generate PowerPoint', generatingDeck: 'Generating slides…',
+  metrics: 'Custom metrics',
+} as const
+
+type Labels = Record<keyof typeof en, string>
+const hi: Labels = {
+  workspace: 'डेटा कार्यक्षेत्र', tools: 'कार्यक्षेत्र के टूल', language: 'भाषा', signOut: 'साइन आउट',
+  upload: 'डेटा इम्पोर्ट करें', profile: 'डेटा प्रोफ़ाइल', clean: 'डेटा साफ़ करें', eda: 'डेटा का विश्लेषण', visualize: 'चार्ट',
+  analysis: 'AI विश्लेषण', agent: 'मल्टी-एजेंट', chat: 'डेटा से पूछें', forecast: 'पूर्वानुमान', automl: 'AutoML',
+  'root-cause': 'मूल कारण', recommendations: 'सुझाव', meeting: 'मीटिंग विश्लेषण', email: 'ईमेल बनाएँ',
+  monitoring: 'लाइव निगरानी', history: 'डेटासेट इतिहास', usage: 'उपयोग', 'audit-logs': 'ऑडिट लॉग',
+  team: 'टीम की पहुँच', dataTools: 'डेटा तैयार करें', analysisTools: 'विश्लेषण',
+  createTools: 'बनाएँ', operationsTools: 'संचालन', alerts: 'अलर्ट',
+  help: 'डेटा इम्पोर्ट करें, सवाल पूछें या रिपोर्ट बनाएँ।',
+  load: 'कार्यक्षेत्र लोड हो रहा है…', activeDataset: 'सक्रिय स्रोत', noDataset: 'कोई सक्रिय डेटासेट नहीं',
+  drop: 'फ़ाइल यहाँ छोड़ें', browse: 'फ़ाइल चुनें', or: 'या', importing: 'डेटा इम्पोर्ट हो रहा है…',
+  formats: 'CSV, Excel, JSON, PDF, Word, इमेज और ZIP', importDb: 'Supabase से इम्पोर्ट करें',
+  dbSource: 'डेटाबेस व्यू चुनें', noSources: 'कोई डेटाबेस व्यू कॉन्फ़िगर नहीं है।', snapshot: 'स्नैपशॉट इम्पोर्ट करें',
+  datasetUnavailable: 'पहले उपयुक्त डेटासेट खोलें', mic: 'बोलें', stop: 'रोकें', read: 'जवाब सुनें',
+  autoSpeak: 'जवाब बोलकर सुनाएँ', voiceError: 'आवाज़ इनपुट उपलब्ध नहीं है। माइक्रोफ़ोन सेटिंग जाँचें या सवाल टाइप करें।',
+  question: 'इस डेटासेट के बारे में सवाल पूछें…', ask: 'पूछें', thinking: 'सोच रहा है…', role: 'भूमिका',
+  admin: 'व्यवस्थापक', analyst: 'विश्लेषक', viewer: 'दर्शक',
+  readOnly: 'आपके खाते को देखने की अनुमति है। डेटासेट इतिहास से कोई स्रोत खोलें।',
+  newAlert: 'नया निगरानी अलर्ट', powerPoint: 'PowerPoint डाउनलोड करें', presentations: 'PowerPoint',
+  deckTopic: 'प्रस्तुति का विषय', deckNotes: 'स्रोत नोट्स', slideCount: 'कवर सहित स्लाइड',
+  deckHelp: 'अपने नोट्स से संपादन योग्य PowerPoint बनाएँ।',
+  generateDeck: 'PowerPoint बनाएँ', generatingDeck: 'स्लाइड बन रही हैं…',
+  metrics: 'कस्टम मेट्रिक',
+}
+
+const es: Labels = {
+  workspace: 'Espacio de datos', tools: 'Herramientas', language: 'Idioma', signOut: 'Cerrar sesión',
+  upload: 'Importar datos', profile: 'Perfil de datos', clean: 'Limpiar datos', eda: 'Explorar datos', visualize: 'Visualizar',
+  analysis: 'Análisis con IA', agent: 'Multiagente', chat: 'Consulta tus datos', forecast: 'Pronóstico', automl: 'AutoML',
+  'root-cause': 'Causa raíz', recommendations: 'Recomendaciones', meeting: 'Análisis de reuniones',
+  email: 'Redactar correo', monitoring: 'Monitoreo en vivo', history: 'Historial de datos', usage: 'Uso',
+  'audit-logs': 'Registros de auditoría', team: 'Acceso del equipo',
+  dataTools: 'Preparar datos', analysisTools: 'Analizar', createTools: 'Crear', operationsTools: 'Operaciones',
+  alerts: 'Alertas',
+  help: 'Importa una fuente para explorarla, hacer preguntas o generar un informe.',
+  load: 'Cargando espacio de trabajo…', activeDataset: 'Fuente activa', noDataset: 'Sin datos activos',
+  drop: 'Arrastra un archivo aquí', browse: 'Buscar archivos', or: 'o', importing: 'Importando y analizando…',
+  formats: 'CSV, Excel, JSON, PDF, Word, imágenes y ZIP', importDb: 'Importar desde Supabase',
+  dbSource: 'Elige una vista de la base de datos', noSources: 'No hay vistas de base de datos configuradas.',
+  snapshot: 'Importar instantánea', datasetUnavailable: 'Primero abre un conjunto de datos compatible',
+  mic: 'Dictar', stop: 'Detener', read: 'Leer respuesta', autoSpeak: 'Leer respuestas en voz alta',
+  voiceError: 'El dictado no está disponible. Comprueba el micrófono o escribe tu pregunta.',
+  question: 'Haz una pregunta sobre estos datos…', ask: 'Preguntar', thinking: 'Pensando…', role: 'Rol',
+  admin: 'Administrador', analyst: 'Analista', viewer: 'Lector',
+  readOnly: 'Tu cuenta tiene acceso de lectura. Abre una fuente del historial de datos.',
+  newAlert: 'Nueva alerta de monitoreo', powerPoint: 'Descargar PowerPoint', presentations: 'PowerPoint',
+  deckTopic: 'Tema de la presentación', deckNotes: 'Notas de referencia', slideCount: 'Diapositivas con portada',
+  deckHelp: 'Usa tus notas para generar una presentación de PowerPoint editable.',
+  generateDeck: 'Generar PowerPoint', generatingDeck: 'Generando diapositivas…',
+  metrics: 'Métricas personalizadas',
+}
+
+export const labels: Record<Locale, Labels> = { en, hi, es }
+export type WorkspaceRole = 'admin' | 'analyst' | 'viewer'
