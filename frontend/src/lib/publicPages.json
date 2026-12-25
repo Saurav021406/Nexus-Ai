@@ -1,0 +1,32 @@
+{
+  "/": {
+    "title": "Nexus AI | Sign in to your data workspace",
+    "description": "Sign in to Nexus AI to profile datasets, explore results, and turn your analysis into reports and presentations.",
+    "index": true
+  },
+  "/privacy": {
+    "title": "Privacy policy | Nexus AI",
+    "description": "Read how Nexus AI handles account information, uploads, authentication, and workspace diagnostics.",
+    "index": true
+  },
+  "/terms": {
+    "title": "Terms of use | Nexus AI",
+    "description": "Read the terms for using the Nexus AI data workspace, uploading datasets, and reviewing generated analysis.",
+    "index": true
+  },
+  "/contact": {
+    "title": "Contact support | Nexus AI",
+    "description": "Contact Nexus AI support for account access, workspace questions, and privacy requests.",
+    "index": true
+  },
+  "/account": {
+    "title": "Account settings | Nexus AI",
+    "description": "Manage your Nexus AI account and two-factor authentication.",
+    "index": false
+  },
+  "/404": {
+    "title": "Page not found | Nexus AI",
+    "description": "Find your way back to the Nexus AI data workspace or contact support.",
+    "index": false
+  }
+}
