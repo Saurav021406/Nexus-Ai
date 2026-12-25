@@ -2,13 +2,15 @@ import { supabase } from './supabaseClient'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL as string
 
-export async function apiFetch(path: string, options: RequestInit = {}) {
+export async function apiRequest(path: string, options: RequestInit = {}) {
   const {
     data: { session },
   } = await supabase.auth.getSession()
 
   const headers = new Headers(options.headers)
-  headers.set('Content-Type', 'application/json')
+  if (options.body && !(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
   if (session?.access_token) {
     headers.set('Authorization', `Bearer ${session.access_token}`)
   }
@@ -16,8 +18,13 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
   const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
 
   if (!response.ok) {
-    throw new Error(`API error ${response.status}: ${await response.text()}`)
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status})`)
   }
 
-  return response.json()
+  return response
+}
+
+export async function apiFetch(path: string, options: RequestInit = {}) {
+  return (await apiRequest(path, options)).json()
 }
