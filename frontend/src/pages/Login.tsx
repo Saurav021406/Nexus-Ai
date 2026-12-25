@@ -64,7 +64,18 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
   const [oauthLoading, setOauthLoading] = useState(false)
   const [githubEnabled, setGithubEnabled] = useState(false)
   const [captchaToken, setCaptchaToken] = useState<string>()
-  const [captchaAttempt, setCaptchaAttempt] = useState(0)
+  const [waitingForVerification, setWaitingForVerification] = useState(false)
+  const formRef = useRef<HTMLFormElement>(null)
+  const submitting = useRef(false)
+
+  useEffect(() => {
+    if (waitingForVerification && captchaToken) formRef.current?.requestSubmit()
+  }, [waitingForVerification, captchaToken])
+
+  function cancelVerification() {
+    setWaitingForVerification(false)
+    setCaptchaToken(undefined)
+  }
   const signupHeading = useRef<HTMLHeadingElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
 
@@ -99,14 +110,20 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
     setError(null)
     setEmailError(null)
     setResetSent(false)
-    setCaptchaToken(undefined)
+    cancelVerification()
     if (next !== 'sign-up') setPassword('')
     setMode(next)
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (loading || oauthLoading || confirmation || (turnstileEnabled && !captchaToken)) return
+    if (submitting.current || loading || oauthLoading || confirmation) return
+    if (turnstileEnabled && !captchaToken) {
+      setError(null)
+      setWaitingForVerification(true)
+      return
+    }
+    submitting.current = true
     setError(null)
     setEmailError(null)
     setLoading(true)
@@ -198,14 +215,15 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
       }
     } finally {
       setLoading(false)
-      setCaptchaToken(undefined)
-      setCaptchaAttempt(value => value + 1)
+      submitting.current = false
+      cancelVerification()
     }
   }
 
   async function handleGitHubSignIn() {
     if (loading || oauthLoading || !githubEnabled) return
     setError(null)
+    cancelVerification()
     setOauthLoading(true)
 
     try {
@@ -227,7 +245,7 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
   const isResendConfirmation = mode === 'resend-confirmation'
   const isEmailLinkRequest = isForgotPassword || isResendConfirmation
   const backLabel = signedIn ? 'Back to workspace' : 'Back to sign in'
-  const canSubmit = !loading && !oauthLoading && (!turnstileEnabled || Boolean(captchaToken))
+  const canSubmit = !loading && !oauthLoading && !waitingForVerification
   const emailDomain = isSignUp ? signupEmailDomain(email.trim()) : null
   const suggestedDomain = emailDomain ? commonEmailDomainTypos[emailDomain] : undefined
   const suggestedEmail = suggestedDomain ? `${email.trim().split('@')[0]}@${suggestedDomain}` : undefined
@@ -242,11 +260,11 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
       ) : resetSent ? (
         <section className="space-y-5" aria-labelledby="reset-sent-heading">
           <h1 id="reset-sent-heading" className="nexus-auth-heading">Check your inbox</h1>
-          <p role="status" className="nexus-muted">If an account exists for that email, a password reset link is on its way. Check your spam folder if it doesn’t arrive.</p>
+          <p role="status" className="nexus-muted">If an account exists for <strong className="break-all">{email.trim()}</strong>, a password reset link is on its way. Check your spam folder if it doesn’t arrive.</p>
           <button type="button" className="nexus-primary w-full" onClick={() => changeMode('sign-in')}>{backLabel}</button>
         </section>
       ) : (
-        <form onSubmit={handleSubmit} className="space-y-6">
+        <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
           <header className="space-y-2">
             <h1 ref={isSignUp ? signupHeading : undefined} tabIndex={isSignUp ? -1 : undefined} className="nexus-auth-heading">
               {isResendConfirmation ? 'Resend confirmation email' : isForgotPassword ? 'Reset your password' : isSignIn ? 'Welcome back' : 'Create your account'}
@@ -262,6 +280,7 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
               <input
                 id="login-email"
                 name="email"
+                readOnly={waitingForVerification}
                 ref={emailInput}
                 type="email"
                 autoComplete="email"
@@ -304,6 +323,7 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
                 <input
                   id="login-password"
                   name="password"
+                  readOnly={waitingForVerification}
                   type="password"
                   autoComplete={isSignIn ? 'current-password' : 'new-password'}
                   required
@@ -328,7 +348,13 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
               )}
             </div>
           )}
-          <Turnstile key={mode} attempt={captchaAttempt} onToken={setCaptchaToken} />
+          {waitingForVerification && !loading && <div className="space-y-2">
+            <Turnstile key={mode} attempt={0} onToken={setCaptchaToken} />
+            <p className="nexus-muted" role="status">
+              {isForgotPassword ? 'Your reset request will be sent as soon as verification completes.' : 'Your form will be submitted as soon as verification completes.'}
+            </p>
+            <button type="button" onClick={cancelVerification} className="text-sm underline">Cancel verification</button>
+          </div>}
 
           <div className="nexus-mobile-submit">
               <button
@@ -338,7 +364,8 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
               >
                 {loading
                   ? 'Please wait...'
-                  : isResendConfirmation ? 'Send confirmation email'
+                  : waitingForVerification ? 'Waiting for verification'
+                    : isResendConfirmation ? 'Send confirmation email'
                     : isForgotPassword ? 'Send reset link'
                       : isSignIn ? 'Sign in' : 'Create account'}
               </button>
