@@ -322,7 +322,8 @@ async def run_manager_v2(state: WorkflowState, emit: EventEmitter = NOOP_EMIT) -
             )
 
     # ---------- 6. Final synthesis ----------
-    state.final_output = _synthesize(state)
+    await emit("synthesis_start", "Manager", "Preparing the final answer...", None)
+    state.final_output = await asyncio.to_thread(_synthesize, state)
     final_attempt_had_errors = any("error" in v for v in state.specialist_results.values())
     state.status = "completed_with_errors" if final_attempt_had_errors else "completed"
     state.touch()

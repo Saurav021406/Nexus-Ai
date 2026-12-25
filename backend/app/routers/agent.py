@@ -29,6 +29,7 @@ before failing.
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 import json
 import uuid
 
@@ -231,26 +232,6 @@ async def run_agent_stream(payload: AgentRunRequest, user=Depends(get_current_us
     if not payload.query.strip():
         raise HTTPException(status_code=400, detail="query is required")
 
-    try:
-        state = await run_in_threadpool(_build_initial_state, payload, user.id)
-    except RoutingRejected as e:
-        # Capture the message as a plain string NOW: Python deletes the
-        # exception variable `e` the moment this except block ends, but
-        # rejected_stream() is a generator that only actually runs later
-        # (when StreamingResponse iterates it) - by then `e` is gone,
-        # which raises NameError. Closing over `rejection_reason` instead
-        # (a plain str, not tied to the except block's lifetime) avoids that.
-        rejection_reason = str(e)
-
-        async def rejected_stream():
-            yield f"data: {json.dumps({'type': '__done__', **_rejected_result(rejection_reason)}, default=str)}\n\n"
-
-        return StreamingResponse(
-            rejected_stream(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
     queue: asyncio.Queue = asyncio.Queue()
 
     async def emit(event_type: str, agent: str, message: str, data: dict | None = None) -> None:
@@ -258,6 +239,8 @@ async def run_agent_stream(payload: AgentRunRequest, user=Depends(get_current_us
 
     async def run_and_finish() -> None:
         try:
+            await emit("preparing", "Manager", "Reading the dataset and preparing the workflow.")
+            state = await asyncio.to_thread(_build_initial_state, payload, user.id)
             final_state = await run_manager_v2(state, emit)
             approval = _create_pending_approval(final_state, state.user_id)
             await queue.put({
@@ -267,19 +250,29 @@ async def run_agent_stream(payload: AgentRunRequest, user=Depends(get_current_us
                 "result": final_state.final_output,
                 "approval": approval,
             })
-        except Exception as e:
-            await queue.put({"type": "__error__", "message": str(e)})
+        except RoutingRejected as exc:
+            await queue.put({"type": "__done__", **_rejected_result(str(exc))})
+        except HTTPException as exc:
+            await queue.put({"type": "__error__", "message": exc.detail})
+        except Exception:
+            await queue.put({"type": "__error__", "message": "The workflow could not finish. Please retry."})
 
     async def event_stream():
         task = asyncio.create_task(run_and_finish())
         try:
             while True:
-                event = await queue.get()
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=12)
+                except asyncio.TimeoutError:
+                    yield ": keep-alive\n\n"
+                    continue
                 yield f"data: {json.dumps(event, default=str)}\n\n"
                 if event.get("type") in ("__done__", "__error__"):
                     break
         finally:
-            await task
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     return StreamingResponse(
         event_stream(),

@@ -39,7 +39,7 @@ def test_analyze_endpoint_finds_the_real_driver(monkeypatch):
     client = TestClient(app)
     response = client.post(
         "/root-cause/analyze",
-        json={"dataset_id": "d1", "metric_column": "revenue", "date_column": "date"},
+        json={"dataset_id": "d1", "metric_column": "revenue", "date_column": "date", "include_ai_summary": True},
     )
 
     assert response.status_code == 200
@@ -53,7 +53,7 @@ def test_analyze_endpoint_finds_the_real_driver(monkeypatch):
 
 def test_comparison_returns_exact_numbers_without_a_working_model(monkeypatch):
     def unavailable(_result):
-        raise RuntimeError("Model providers are unavailable")
+        pytest.fail("Default analysis must return numbers without calling the AI provider")
 
     frame = _build_revenue_drop_dataset()
     frame["date"] = frame["date"].dt.strftime("%Y-%m-%d")

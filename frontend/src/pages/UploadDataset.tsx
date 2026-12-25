@@ -326,6 +326,17 @@ interface RootCauseSegmentContribution {
   contribution_pct: number | null
 }
 
+interface RootCausePayload {
+  dataset_id: string
+  metric_column: string
+  date_column: string
+  date_format?: DateMapping['format']
+  aggregation: string
+  direction: string
+  segment_columns: string[] | null
+  include_ai_summary?: boolean
+}
+
 interface RootCauseResult {
   comparison_evidence?: { before?: Calculation; after?: Calculation }
   metric_column: string
@@ -742,6 +753,9 @@ export default function UploadDataset({
   const [showAgentDiscussion, setShowAgentDiscussion] = useState(false)
 
   const [agentQuery, setAgentQuery] = useState('')
+  const agentRequest = useRef<AbortController | null>(null)
+  const [agentCancelled, setAgentCancelled] = useState(false)
+  useEffect(() => () => agentRequest.current?.abort(), [])
   const [agentStreamRunning, setAgentStreamRunning] = useState(false)
   const [agentStreamEvents, setAgentStreamEvents] = useState<AgentStreamEvent[]>([])
   const [agentStreamResult, setAgentStreamResult] = useState<AgentStreamDone | null>(null)
@@ -807,6 +821,7 @@ export default function UploadDataset({
   const [rootCauseRunning, setRootCauseRunning] = useState(false)
   const [rootCauseError, setRootCauseError] = useState<string | null>(null)
   const [rootCauseResult, setRootCauseResult] = useState<RootCauseResult | null>(null)
+  const lastRootCausePayload = useRef<RootCausePayload | null>(null)
   const rootCauseRequest = useRef<AbortController | null>(null)
   const suggestedDateColumn = result?.date_mapping?.column ??
     result?.columns?.find((column) => column.dtype === 'datetime')?.name ?? ''
@@ -893,6 +908,11 @@ export default function UploadDataset({
   }
 
   function resetDownstreamState() {
+    agentRequest.current?.abort()
+    setAgentStreamEvents([])
+    setAgentStreamResult(null)
+    setAgentStreamError(null)
+    setAgentCancelled(false)
     rootCauseRequest.current?.abort()
     rootCauseRequest.current = null
     setRootCauseRunning(false)
@@ -1137,6 +1157,11 @@ export default function UploadDataset({
   function updateDateMapping(mapping: DateMapping | null) {
     if (!result) return
     setResult((current) => current?.dataset_id === result.dataset_id ? { ...current, date_mapping: mapping } : current)
+    agentRequest.current?.abort()
+    setAgentStreamEvents([])
+    setAgentStreamResult(null)
+    setAgentStreamError(null)
+    setAgentCancelled(false)
     rootCauseRequest.current?.abort()
     rootCauseRequest.current = null
     setRootCauseRunning(false)
@@ -1246,7 +1271,10 @@ export default function UploadDataset({
   }
 
   async function handleRunAgentStream() {
-    if (!result || !agentQuery.trim()) return
+    if (!result || !agentQuery.trim() || agentRequest.current) return
+    const controller = new AbortController()
+    agentRequest.current = controller
+    setAgentCancelled(false)
     setAgentStreamRunning(true)
     setAgentStreamEvents([])
     setAgentStreamResult(null)
@@ -1256,6 +1284,7 @@ export default function UploadDataset({
     try {
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/agent/run/stream`, {
+        signal: controller.signal,
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: agentQuery.trim(), dataset_id: result.dataset_id }),
@@ -1269,6 +1298,7 @@ export default function UploadDataset({
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+      let receivedFinal = false
 
       while (true) {
         const { done, value } = await reader.read()
@@ -1284,18 +1314,23 @@ export default function UploadDataset({
           if (!jsonStr) continue
 
           const event = JSON.parse(jsonStr)
+          if (controller.signal.aborted) return
           if (event.type === '__done__') {
+            receivedFinal = true
             setAgentStreamResult(event)
           } else if (event.type === '__error__') {
+            receivedFinal = true
             setAgentStreamError(event.message)
           } else {
             setAgentStreamEvents((prev) => [...prev, event])
           }
         }
       }
+      if (!receivedFinal && !controller.signal.aborted) throw new Error('The connection closed before the workflow finished. Run it again to retry.')
     } catch (err) {
-      setAgentStreamError((err as Error).message)
+      if (!controller.signal.aborted) setAgentStreamError((err as Error).message)
     } finally {
+      agentRequest.current = null
       setAgentStreamRunning(false)
     }
   }
@@ -1779,24 +1814,21 @@ export default function UploadDataset({
     }
   }
 
-  async function handleRunRootCause() {
-    if (!result || !rootCauseMetricColumn || !rootCauseDateColumn || rootCauseRequest.current) return
+  async function handleRunRootCause(includeAi = false) {
+    if (!result || rootCauseRequest.current) return
+    if (includeAi ? lastRootCausePayload.current?.dataset_id !== result.dataset_id : !rootCauseMetricColumn || !rootCauseDateColumn) return
     const controller = new AbortController()
     rootCauseRequest.current = controller
     setRootCauseRunning(true)
     setRootCauseError(null)
-    setRootCauseResult(null)
+    if (!includeAi) setRootCauseResult(null)
     const segments = rootCauseSegmentColumns.filter((column) =>
       column !== rootCauseDateColumn && column !== rootCauseMetricColumn,
     )
 
-    try {
-      const headers = await authHeader()
-      const response = await fetch(`${API_BASE_URL}/root-cause/analyze`, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+    const payload = includeAi && lastRootCausePayload.current
+      ? { ...lastRootCausePayload.current, include_ai_summary: true }
+      : {
           dataset_id: result.dataset_id,
           metric_column: rootCauseMetricColumn,
           date_column: rootCauseDateColumn,
@@ -1804,14 +1836,25 @@ export default function UploadDataset({
           aggregation: rootCauseAggregation,
           direction: rootCauseDirection,
           segment_columns: segments.length ? segments : null,
-        }),
+        }
+    try {
+      const headers = await authHeader()
+      const response = await fetch(`${API_BASE_URL}/root-cause/analyze`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       })
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}))
         throw new Error(errBody.detail || `Root cause analysis failed (${response.status})`)
       }
       const data = await response.json()
-      if (!controller.signal.aborted) setRootCauseResult(data)
+      if (!controller.signal.aborted) {
+        lastRootCausePayload.current = payload
+        setRootCauseResult(data)
+        if (includeAi && !data.ai_summary_available) setRootCauseError('AI commentary is unavailable. The calculated results are ready below.')
+      }
     } catch (err) {
       if (!controller.signal.aborted) setRootCauseError((err as Error).message)
     } finally {
@@ -3214,6 +3257,14 @@ export default function UploadDataset({
             </button>
           </div>
 
+          {agentStreamRunning && <div className="flex items-center justify-between gap-3">
+            <p role="status">{agentStreamEvents[agentStreamEvents.length - 1]?.message || 'Opening the workflow and reading your dataset...'}</p>
+            <button type="button" className="underline" onClick={() => {
+              agentRequest.current?.abort()
+              setAgentCancelled(true)
+            }}>Cancel workflow</button>
+          </div>}
+          {agentCancelled && !agentStreamRunning && <p role="status">Workflow cancelled.</p>}
           {agentStreamError && <ErrorBanner message={agentStreamError} />}
 
           {agentStreamEvents.length > 0 && (
@@ -4536,6 +4587,10 @@ export default function UploadDataset({
 
               <div className="rounded-xl border border-blue-800 bg-blue-950/30 p-4 space-y-2">
                 <h4 className="text-sm font-semibold text-blue-300">Business summary</h4>
+                <button type="button" className="text-sm underline" disabled={rootCauseRunning}
+                  onClick={() => void handleRunRootCause(true)}>
+                  {rootCauseRunning ? 'Preparing commentary...' : 'Generate AI commentary'}
+                </button>
                 <p className="text-sm text-slate-200">{rootCauseResult.business_summary.summary}</p>
                 {rootCauseResult.business_summary.key_metrics.length > 0 && (
                   <ul className="list-inside list-disc text-sm text-slate-300">

@@ -1,3 +1,7 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
 import pandas as pd
 import pytest
 
@@ -84,3 +88,26 @@ def test_rejected_result_shape_matches_manager_v2_blocked_shape():
     assert result["status"] == "rejected"
     assert result["result"]["error"] == "out of domain"
     assert result["approval"] is None
+
+
+@pytest.mark.asyncio
+async def test_stream_shows_progress_and_cancels_manager_on_disconnect(monkeypatch):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def waiting_manager(state, emit):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
+
+    monkeypatch.setattr(agent_router, "_build_initial_state", lambda *_: object())
+    monkeypatch.setattr(agent_router, "run_manager_v2", waiting_manager)
+    response = await agent_router.run_agent_stream(FakePayload(), SimpleNamespace(id="test-user"))
+    stream = response.body_iterator
+    first = await asyncio.wait_for(anext(stream), timeout=2)
+    assert json.loads(first.removeprefix("data: "))["type"] == "preparing"
+    await asyncio.wait_for(started.wait(), timeout=2)
+    await stream.aclose()
+    assert cancelled.is_set()

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { apiFetch } from '../lib/api'
+import { ApiError, apiFetch } from '../lib/api'
 
 interface EmailDraft {
   subject: string
@@ -27,6 +27,7 @@ export default function EmailGenerator() {
   const [consent, setConsent] = useState(false)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryable, setRetryable] = useState(false)
   const [copyMessage, setCopyMessage] = useState('')
   const [draft, setDraft] = useState<EmailDraft | null>(null)
 
@@ -35,7 +36,7 @@ export default function EmailGenerator() {
     setRunning(true)
     setError(null)
     setCopyMessage('')
-    setDraft(null)
+    setRetryable(false)
     try {
       const response = await apiFetch('/email-generator/generate', {
         method: 'POST',
@@ -51,7 +52,9 @@ export default function EmailGenerator() {
       })
       setDraft(response as EmailDraft)
     } catch (requestError) {
-      setError((requestError as Error).message)
+      const temporary = requestError instanceof TypeError || (requestError instanceof ApiError && [408, 429, 500, 502, 503, 504].includes(requestError.status))
+      setRetryable(temporary)
+      setError(temporary ? 'The draft service is temporarily unavailable. Your inputs are still here. Try again in a moment.' : (requestError as Error).message)
     } finally {
       setRunning(false)
     }
@@ -187,7 +190,7 @@ export default function EmailGenerator() {
           disabled={running || !purpose.trim() || !context.trim() || !consent}
           className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {running ? 'Generating draft...' : 'Generate email draft'}
+          {running ? 'Generating draft...' : retryable ? 'Retry email draft' : 'Generate email draft'}
         </button>
       </form>
 

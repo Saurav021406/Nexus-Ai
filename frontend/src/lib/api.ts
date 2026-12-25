@@ -2,6 +2,10 @@ import { supabase } from './supabaseClient'
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL as string
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
+
 export async function apiRequest(path: string, options: RequestInit = {}) {
   const {
     data: { session },
@@ -19,7 +23,7 @@ export async function apiRequest(path: string, options: RequestInit = {}) {
 
   if (!response.ok) {
     const body = await response.json().catch(() => null)
-    throw new Error(typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status})`)
+    throw new ApiError(typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status})`, response.status)
   }
 
   return response

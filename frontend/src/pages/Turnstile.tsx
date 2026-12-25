@@ -11,6 +11,11 @@ type TurnstileClient = {
     appearance: 'interaction-only'
     callback: (token: string) => void
     'expired-callback': () => void
+    'before-interactive-callback': () => void
+    'after-interactive-callback': () => void
+    'refresh-expired': 'manual'
+    'refresh-timeout': 'manual'
+    retry: 'never'
     'timeout-callback': () => void
     'error-callback': (code: string) => void
   }): string
@@ -47,7 +52,7 @@ function loadTurnstile() {
 
 export default function Turnstile({ attempt, onToken }: { attempt: number; onToken: (token?: string) => void }) {
   const container = useRef<HTMLDivElement>(null)
-  const [status, setStatus] = useState<'pending' | 'ready' | 'failed' | 'unconfigured'>('pending')
+  const [status, setStatus] = useState<'pending' | 'interactive' | 'ready' | 'expired' | 'failed' | 'unconfigured'>('pending')
   const [retry, setRetry] = useState(0)
 
   useEffect(() => {
@@ -74,12 +79,22 @@ export default function Turnstile({ attempt, onToken }: { attempt: number; onTok
           onToken(token)
           setStatus('ready')
         },
+        'refresh-expired': 'manual',
+        'refresh-timeout': 'manual',
+        retry: 'never',
+        'before-interactive-callback': () => { if (active) setStatus('interactive') },
+        'after-interactive-callback': () => { if (active) setStatus(s => s === 'interactive' ? 'pending' : s) },
         'expired-callback': () => {
           if (!active) return
           onToken(undefined)
-          setStatus('pending')
+          setStatus('expired')
         },
-        'timeout-callback': failed,
+        'timeout-callback': () => {
+          if (active) {
+            onToken(undefined)
+            setStatus('expired')
+          }
+        },
         'error-callback': failed,
       })
       cleanup = () => client.remove(id)
@@ -91,8 +106,9 @@ export default function Turnstile({ attempt, onToken }: { attempt: number; onTok
   return <div className="space-y-2">
     <div ref={container} />
     {status === 'pending' && <p role="status" className="nexus-muted">Running Cloudflare security check…</p>}
-    {status === 'failed' && <p className="nexus-warning" role="alert">
-      The security check didn’t load.{' '}
+    {status === 'interactive' && <p role="status" className="nexus-muted">Complete the Cloudflare checkbox above to continue.</p>}
+    {(status === 'failed' || status === 'expired') && <p className="nexus-warning" role="alert">
+      {status === 'expired' ? 'Verification expired. Start a fresh check to continue.' : 'Could not complete verification. Check your connection and retry.'}{' '}
       <button type="button" className="underline" onClick={() => setRetry(value => value + 1)}>Try again</button>
     </p>}
     {status === 'unconfigured' && <p className="nexus-warning" role="alert">

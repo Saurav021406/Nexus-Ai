@@ -87,6 +87,7 @@ def compare_groups(payload: GroupComparisonRequest, user=Depends(get_current_use
 
 
 class RootCauseRequest(BaseModel):
+    include_ai_summary: bool = False
     dataset_id: str
     metric_column: str
     date_column: str
@@ -114,15 +115,18 @@ async def analyze_root_cause(payload: RootCauseRequest, user=Depends(get_current
             raise HTTPException(status_code=400, detail=str(e))
 
         business_summary = root_cause.summarize_root_cause(result)
-        try:
-            narrative = root_cause.explain_root_cause(result)
-            if isinstance(narrative, dict):
-                for name, value in business_summary.items():
-                    candidate = narrative.get(name)
-                    if isinstance(candidate, type(value)):
-                        business_summary[name] = candidate
-        except (RuntimeError, ValueError):
-            pass
+        ai_summary_available = False
+        if payload.include_ai_summary:
+            try:
+                narrative = root_cause.explain_root_cause(result)
+                if isinstance(narrative, dict):
+                    for name, value in business_summary.items():
+                        candidate = narrative.get(name)
+                        if isinstance(candidate, type(value)):
+                            business_summary[name] = candidate
+                            ai_summary_available = True
+            except (RuntimeError, ValueError):
+                pass
 
         evidence = {}
         for period, operator in (("before", "lt"), ("after", "gte")):
@@ -164,6 +168,7 @@ async def analyze_root_cause(payload: RootCauseRequest, user=Depends(get_current
             ],
             "warnings": result.warnings,
             "business_summary": business_summary,
+            "ai_summary_available": ai_summary_available,
             "comparison_evidence": evidence,
         }
 
