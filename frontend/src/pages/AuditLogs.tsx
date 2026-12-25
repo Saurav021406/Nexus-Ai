@@ -34,13 +34,8 @@ export default function AuditLogs() {
 
   return (
     <div className="nexus-tool">
-      <div className="nexus-tool__intro flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 className="text-lg font-semibold text-white">Audit Logs</h3>
-          <p className="mt-1 text-sm text-slate-400">
-            Recent authenticated actions, including AI requests and changes. Request and response content is not stored.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="nexus-page-note">See when workspace changes and AI requests occurred.</p>
         <button
           type="button"
           onClick={() => void loadEvents()}
