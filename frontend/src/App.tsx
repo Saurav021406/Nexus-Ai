@@ -1,186 +1,278 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from './lib/supabaseClient'
 import { apiFetch } from './lib/api'
+import { labels, locales, type Locale, type WorkspaceRole } from './lib/locale'
 import Login from './pages/Login'
+import CompleteProfile, { needsProfileSetup } from './pages/CompleteProfile'
 import ResetPassword from './pages/ResetPassword'
 import type { WorkspaceTab } from './pages/UploadDataset'
+import AccountSettings from './pages/AccountSettings'
+import { AuthenticatorChallenge } from './pages/Authenticator'
+import PublicPage, { PolicyLinks, supportEmail } from './pages/PublicPage'
+import PolicyPage from './pages/PolicyPage'
+import ScreenBoundary from './pages/ScreenBoundary'
+import UsageTelemetry from './pages/UsageTelemetry'
+import { getAnalyticsPreference, trackWorkspaceView } from './lib/telemetry'
+import publicPages from './lib/publicPages.json'
 
 const UploadDataset = lazy(() => import('./pages/UploadDataset'))
 
-export default function App() {
-  const [session, setSession] = useState<Session | null>(null)
-  const [loadingSession, setLoadingSession] = useState(true)
-  const [passwordRecovery, setPasswordRecovery] = useState(
-    () => new URLSearchParams(window.location.search).get('mode') === 'reset-password'
-  )
-  const [backendMessage, setBackendMessage] = useState<string>('')
-  const [checking, setChecking] = useState(false)
-  const [activeWorkspaceTab, setActiveWorkspaceTab] = useState<WorkspaceTab>('upload')
-  const [hasDataset, setHasDataset] = useState(false)
+type Alert = { id: string; rule_name: string; message: string; acknowledged_at: string | null }
+
+function NexusMark() {
+  return <span className="nexus-mark" aria-hidden="true"><span /><span /><span /><span /></span>
+}
+
+function Workspace({ session, locale, setLocale }: {
+  session: Session; locale: Locale; setLocale: (locale: Locale) => void
+}) {
+  const t = labels[locale]
+  const [role, setRole] = useState<WorkspaceRole | null>(null)
+  const [tab, setTab] = useState<WorkspaceTab>('upload')
+  const [alerts, setAlerts] = useState<Alert[]>([])
+  const [recent, setRecent] = useState<Alert | null>(null)
+  const [error, setError] = useState('')
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutError, setSignOutError] = useState('')
+  const seen = useRef(new Set<string>())
+  const initialized = useRef(false)
+  const trackedTab = useRef<WorkspaceTab | null>(null)
+  const unread = alerts.filter((alert) => !alert.acknowledged_at).length
+  const fullName = session.user.user_metadata?.full_name
+  const displayName = (typeof fullName === 'string' && fullName.trim()) || session.user.email || 'User'
 
   useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [tab])
+
+  useEffect(() => {
+    function trackView() {
+      if (getAnalyticsPreference() !== true) {
+        trackedTab.current = null
+        return
+      }
+      if (!role || trackedTab.current === tab) return
+      trackedTab.current = tab
+      trackWorkspaceView(tab)
+    }
+    trackView()
+    window.addEventListener('nexus-analytics-preference', trackView)
+    return () => window.removeEventListener('nexus-analytics-preference', trackView)
+  }, [role, tab])
+
+  useEffect(() => {
+    if ((role !== 'admin' && tab === 'team') ||
+      (role === 'viewer' && ['analysis', 'agent', 'automl', 'clean', 'presentations'].includes(tab))) {
+      setTab('upload')
+    }
+  }, [role, tab])
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadProfile() {
+      try {
+        const profile = await apiFetch('/me') as { role: WorkspaceRole }
+        if (!cancelled) {
+          setRole(profile.role)
+          setError('')
+        }
+      } catch (requestError) {
+        if (!cancelled) setError((requestError as Error).message)
+      }
+    }
+    void loadProfile()
+    const timer = window.setInterval(loadProfile, 60_000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [session.access_token])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let inFlight = false
+    async function checkAlerts() {
+      if (inFlight) return
+      inFlight = true
+      try {
+        const data = await apiFetch('/monitoring/alerts', { signal: controller.signal }) as { alerts: Alert[] }
+        if (controller.signal.aborted) return
+        const incoming = data.alerts.filter((alert) => !alert.acknowledged_at && !seen.current.has(alert.id))
+        if (initialized.current && incoming.length) {
+          setRecent(incoming[0])
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            for (const alert of incoming) {
+              try {
+                const notice = new Notification(alert.rule_name, { body: alert.message, tag: alert.id })
+                notice.onclick = () => { window.focus(); setTab('monitoring') }
+              } catch {
+                // Some browsers allow permission but require a service worker for notifications.
+              }
+            }
+          }
+        }
+        for (const alert of data.alerts) seen.current.add(alert.id)
+        initialized.current = true
+        setAlerts(data.alerts)
+      } catch {
+        // Retry in the next poll. The monitoring page displays configuration errors.
+      } finally {
+        inFlight = false
+      }
+    }
+    void checkAlerts()
+    const timer = window.setInterval(checkAlerts, 30_000)
+    window.addEventListener('nexus:alerts-changed', checkAlerts)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('nexus:alerts-changed', checkAlerts)
+    }
+  }, [])
+
+  function openAlerts() {
+    setRecent(null)
+    setTab('monitoring')
+  }
+
+  async function signOut() {
+    setSigningOut(true)
+    setSignOutError('')
+    try {
+      const { error } = await supabase.auth.signOut()
+      if (error) throw error
+    } catch {
+      setSignOutError('Couldn’t sign out. Check your connection and try again.')
+    } finally {
+      setSigningOut(false)
+    }
+  }
+
+  return (
+    <div className="nexus-workspace">
+      <header className="nexus-topbar">
+        <div className="nexus-topbar-inner">
+          <button type="button" className="nexus-brand" onClick={() => setTab('upload')}>
+            <NexusMark />
+            <span>Nexus AI<small>{t.workspace}</small></span>
+          </button>
+          <div className="nexus-account-tools">
+            <label className="nexus-language">
+              <span className="sr-only">{t.language}</span>
+              <select value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
+                {Object.entries(locales).map(([key, option]) => <option key={key} value={key}>{option.label}</option>)}
+              </select>
+            </label>
+            <button className="nexus-utility" type="button" onClick={openAlerts}>
+              {t.alerts}{unread > 0 && <span className="nexus-unread">{unread}</span>}
+            </button>
+            <a className="nexus-account" href="/account" aria-label="Account settings" title={session.user.email}>
+              <span className="nexus-avatar">{displayName.charAt(0).toUpperCase()}</span>
+              <span className="nexus-account-info"><span>{displayName}</span>{role && <small>{t[role]}</small>}</span>
+            </a>
+            <a className="nexus-utility nexus-account-mobile" href="/account">Account</a>
+            <button className="nexus-utility" type="button" disabled={signingOut} onClick={() => void signOut()}>{signingOut ? t.load : t.signOut}</button>
+          </div>
+        </div>
+      </header>
+      <main className="nexus-main">
+        {signOutError && <p role="alert" className="nexus-warning">{signOutError}</p>}
+        {error && <p role="alert" className="nexus-warning">{error}</p>}
+        {role && <Suspense fallback={<p role="status" className="nexus-loading">{t.load}</p>}>
+          <UploadDataset activeTab={tab} onTabChange={setTab} locale={locale} role={role} />
+        </Suspense>}
+        {tab === 'usage' && role === 'admin' && <UsageTelemetry />}
+        {!role && !error && <p role="status" className="nexus-loading">{t.load}</p>}
+        {recent && <button type="button" className="nexus-toast" onClick={openAlerts} role="status">
+          <span>{t.newAlert}</span><strong>{recent.rule_name}</strong><span>{recent.message}</span>
+        </button>}
+      </main>
+      <div className="nexus-main pb-6"><PolicyLinks /></div>
+    </div>
+  )
+}
+
+function needsAuthenticator(session: Session) {
+  if (!session.user.factors?.some(factor => factor.status === 'verified')) return false
+  try {
+    const payload = session.access_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(payload)).aal !== 'aal2'
+  } catch {
+    return true
+  }
+}
+
+function SessionApp({ account }: { account: boolean }) {
+  const [session, setSession] = useState<Session | null>(null)
+  const [loadingSession, setLoadingSession] = useState(true)
+  const [sessionError, setSessionError] = useState(false)
+  const [accountDeleted, setAccountDeleted] = useState(false)
+  const [locale, setLocale] = useState<Locale>(() => {
+    const saved = window.localStorage.getItem('nexus-locale')
+    return saved === 'hi' || saved === 'es' ? saved : 'en'
+  })
+  const [passwordRecovery, setPasswordRecovery] = useState(
+    () => new URLSearchParams(window.location.search).get('mode') === 'reset-password',
+  )
+
+  useEffect(() => {
+    window.localStorage.setItem('nexus-locale', locale)
+    document.documentElement.lang = locale
+  }, [locale])
+
+  useEffect(() => {
+    let active = true
     const { data: listener } = supabase.auth.onAuthStateChange((event, newSession) => {
       setSession(newSession)
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true)
     })
-
     supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session)
-      setLoadingSession(false)
-    })
-
-    return () => listener.subscription.unsubscribe()
+      if (active) setSession(data.session)
+    }).catch(() => { if (active) setSessionError(true) })
+      .finally(() => { if (active) setLoadingSession(false) })
+    return () => { active = false; listener.subscription.unsubscribe() }
   }, [])
 
-  async function checkBackend() {
-    setChecking(true)
-    setBackendMessage('')
-    try {
-      await apiFetch('/me')
-      setBackendMessage('Backend and authentication are connected.')
-    } catch (err) {
-      setBackendMessage(`Connection check failed: ${(err as Error).message}`)
-    } finally {
-      setChecking(false)
-    }
-  }
+  if (loadingSession) return <p role="status" className="nexus-loading">{labels[locale].load}</p>
+  if (sessionError && !session) return <PublicPage title="Sign-in service unavailable">
+    <p>Check your connection and try again.</p>
+    <button type="button" className="nexus-primary" onClick={() => window.location.reload()}>Try again</button>
+  </PublicPage>
+  if (accountDeleted) return <PublicPage title="Account deleted"><p>Your account and active workspace data were removed.</p>
+    <a className="nexus-utility inline-flex" href="/">Return to sign in</a></PublicPage>
+  if (passwordRecovery && !session) return <PublicPage title="Password reset link expired or invalid">
+    <p>Request a new link from the sign-in page.</p><a className="nexus-utility inline-flex" href="/">Back to sign in</a>
+  </PublicPage>
+  if (session && needsAuthenticator(session))
+    return <AuthenticatorChallenge factors={session.user.factors ?? []} />
+  if (passwordRecovery) return <ResetPassword onComplete={() => {
+    setPasswordRecovery(false)
+    window.history.replaceState(null, '', window.location.pathname)
+  }} />
+  if (!session) return <ScreenBoundary area="auth"><Login onLoggedIn={() => {}} /></ScreenBoundary>
+  if (account) return <AccountSettings session={session} onDeleted={() => { setAccountDeleted(true); setSession(null) }} />
+  if (needsProfileSetup(session.user)) return <CompleteProfile key={session.user.id} user={session.user} />
+  return <ScreenBoundary area="workspace"><Workspace key={session.user.id} session={session} locale={locale} setLocale={setLocale} /></ScreenBoundary>
+}
 
-  function selectWorkspaceTab(tab: WorkspaceTab) {
-    if (tab !== 'upload' && !hasDataset) return
-    setActiveWorkspaceTab(tab)
-    document.getElementById('workspace')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }
+export default function App() {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/'
+  const metadata = Object.prototype.hasOwnProperty.call(publicPages, path)
+    ? publicPages[path as keyof typeof publicPages]
+    : publicPages['/404']
 
-  if (loadingSession) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#080b12] text-sm text-slate-400">
-        <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-5 py-4">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
-          Loading your workspace...
-        </div>
-      </div>
-    )
-  }
+  useEffect(() => {
+    document.title = metadata.title
+    document.querySelector('meta[name="description"]')?.setAttribute('content', metadata.description)
+  }, [metadata])
 
-  if (passwordRecovery) {
-    return (
-      <ResetPassword
-        onComplete={() => {
-          setPasswordRecovery(false)
-          window.history.replaceState(null, '', window.location.pathname)
-        }}
-      />
-    )
-  }
-
-  if (!session) {
-    return <Login onLoggedIn={() => {}} />
-  }
-
-  return (
-    <div id="home" className="min-h-screen bg-[#080b12] text-slate-100">
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#080b12]/90 backdrop-blur-xl">
-        <div className="mx-auto flex h-[68px] max-w-[1600px] items-center justify-between gap-4 px-4 sm:px-7">
-          <a href="#home" className="flex shrink-0 items-center gap-3" aria-label="Nexus AI workspace home">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-blue-600 shadow-lg shadow-blue-900/30">
-              <svg viewBox="0 0 24 24" fill="none" className="h-5 w-5" aria-hidden="true">
-                <path d="m12 3 7.5 4.5v9L12 21l-7.5-4.5v-9L12 3Z" stroke="white" strokeWidth="1.8" />
-                <path d="M8.5 9.2 12 7l3.5 2.2v4.3L12 15.7l-3.5-2.2V9.2Z" fill="white" fillOpacity=".9" />
-              </svg>
-            </span>
-            <span>
-              <span className="block text-sm font-bold tracking-[0.12em] text-white">NEXUS AI</span>
-              <span className="mt-0.5 hidden text-[11px] text-slate-500 sm:block">DATA WORKSPACE</span>
-            </span>
-          </a>
-
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="hidden min-w-0 items-center gap-2.5 sm:flex">
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-xs font-semibold text-slate-200">
-                {(session.user.email?.[0] ?? 'U').toUpperCase()}
-              </span>
-              <span className="max-w-[220px] truncate text-xs text-slate-400">{session.user.email}</span>
-            </div>
-            <button
-              onClick={() => void supabase.auth.signOut()}
-              className="rounded-lg border border-slate-700/80 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-slate-600 hover:bg-white/[0.04] hover:text-white"
-            >
-              Sign out
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <main id="workspace" className="mx-auto max-w-[1600px] px-4 pb-12 pt-8 sm:px-7 sm:pt-10">
-        <div className="mb-7 flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
-          <div>
-            <p className="mb-3 inline-flex items-center gap-2 rounded-full border border-cyan-400/15 bg-cyan-400/[0.06] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-cyan-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
-              Nexus AI workspace
-            </p>
-            <h1 className="text-3xl font-semibold tracking-tight text-white sm:text-4xl">Your data, ready to work.</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-400">
-              Profile datasets, run focused AI workflows, and keep your workspace activity in one place.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] px-4 py-3">
-              <span className={`h-2 w-2 rounded-full ${hasDataset ? 'bg-emerald-400' : 'bg-slate-500'}`} />
-              <div>
-                <p className="text-xs font-medium text-slate-200">{hasDataset ? 'Dataset ready' : 'No dataset loaded'}</p>
-                <p className="mt-0.5 text-[11px] text-slate-500">{hasDataset ? 'Analysis tools available' : 'Upload to unlock data tools'}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={checkBackend}
-                disabled={checking}
-                className="rounded-xl border border-slate-700/80 bg-slate-900/60 px-4 py-3 text-xs font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800/70 disabled:cursor-wait disabled:opacity-60"
-              >
-                {checking ? 'Checking...' : 'Check connection'}
-              </button>
-              <button
-                type="button"
-                onClick={() => selectWorkspaceTab('upload')}
-                className="rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 px-4 py-3 text-xs font-semibold text-white shadow-lg shadow-blue-950/30 transition hover:brightness-110"
-              >
-                Upload data
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {backendMessage && (
-          <p
-            role={backendMessage.startsWith('Connection check failed:') ? 'alert' : 'status'}
-            className={`mb-5 rounded-xl border px-4 py-3 text-sm ${
-              backendMessage.startsWith('Connection check failed:')
-                ? 'border-red-500/20 bg-red-500/[0.06] text-red-300'
-                : 'border-emerald-500/20 bg-emerald-500/[0.06] text-emerald-300'
-            }`}
-          >
-            {backendMessage}
-          </p>
-        )}
-
-        <Suspense
-          fallback={
-            <div className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-[#0d131d] px-5 py-6 text-sm text-slate-400">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-cyan-400" />
-              Loading workspace tools...
-            </div>
-          }
-        >
-          <UploadDataset
-            activeTab={activeWorkspaceTab}
-            onTabChange={setActiveWorkspaceTab}
-            onDatasetAvailabilityChange={setHasDataset}
-          />
-        </Suspense>
-      </main>
-    </div>
-  )
+  return <ScreenBoundary area="public">
+    {path === '/privacy' ? <PolicyPage policy="privacy" />
+      : path === '/terms' ? <PolicyPage policy="terms" />
+        : path === '/contact' ? <PublicPage title="Contact support">
+          <p>Email us for help signing in, using the workspace, or making a privacy request.</p>
+          <a className="nexus-primary inline-flex break-all" href={`mailto:${supportEmail}`}>{supportEmail}</a>
+        </PublicPage>
+        : path === '/' || path === '/account' ? <SessionApp account={path === '/account'} />
+          : <PublicPage title="Page not found"><p>This address doesn’t match a Nexus AI page.</p>
+              <a className="nexus-utility inline-flex" href="/">Back to Nexus AI</a></PublicPage>}
+  </ScreenBoundary>
 }
