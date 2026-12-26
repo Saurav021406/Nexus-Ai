@@ -881,6 +881,9 @@ export default function UploadDataset({
   const [vizChartType, setVizChartType] = useState('bar')
   const [vizX, setVizX] = useState('')
   const [vizY, setVizY] = useState('')
+  const needsX = ['histogram', 'bar', 'scatter', 'pie'].includes(vizChartType)
+  const needsY = ['line', 'area', 'scatter', 'box'].includes(vizChartType)
+  const missingAxis = (needsX && !vizX) || (needsY && !vizY)
   const [vizNlRequest, setVizNlRequest] = useState('')
   const [vizLoading, setVizLoading] = useState(false)
   const [vizError, setVizError] = useState<string | null>(null)
@@ -2239,7 +2242,7 @@ export default function UploadDataset({
       } else {
         body.chart_type = vizChartType
         if (vizX) body.x = vizX
-        if (vizY) body.y = vizY
+        if (vizY && !['histogram', 'heatmap'].includes(vizChartType)) body.y = vizY
       }
 
       const response = await fetch(`${API_BASE_URL}/viz/generate`, {
@@ -4940,9 +4943,9 @@ export default function UploadDataset({
             <h4 className="text-sm font-medium text-slate-200">Build a chart</h4>
             <div className="grid gap-4 sm:grid-cols-4">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Chart type</label>
+                <label htmlFor="chart-Type" className="block text-xs text-slate-400 mb-1">Chart type</label>
                 <select
-                  value={vizChartType}
+                  id="chart-Type" value={vizChartType}
                   onChange={(e) => setVizChartType(e.target.value)}
                   className="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-100"
                 >
@@ -4958,9 +4961,9 @@ export default function UploadDataset({
               </div>
               {vizChartType !== 'heatmap' && (
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">X column</label>
+                  <label htmlFor="chart-X" className="block text-xs text-slate-400 mb-1">X column {needsX ? '(required)' : '(optional)'}</label>
                   <select
-                    value={vizX}
+                    id="chart-X" value={vizX}
                     onChange={(e) => setVizX(e.target.value)}
                     className="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-100"
                   >
@@ -4975,9 +4978,9 @@ export default function UploadDataset({
               )}
               {(vizChartType === 'bar' || vizChartType === 'line' || vizChartType === 'scatter' || vizChartType === 'area' || vizChartType === 'pie' || vizChartType === 'box') && (
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">Y column</label>
+                  <label htmlFor="chart-Y" className="block text-xs text-slate-400 mb-1">Y column {needsY ? '(required)' : '(optional)'}</label>
                   <select
-                    value={vizY}
+                    id="chart-Y" value={vizY}
                     onChange={(e) => setVizY(e.target.value)}
                     className="w-full rounded-lg bg-slate-800 border border-slate-700 px-3 py-2 text-sm text-slate-100"
                   >
@@ -4993,7 +4996,7 @@ export default function UploadDataset({
               <div className="flex items-end">
                 <button
                   onClick={() => handleGenerateChart(false)}
-                  disabled={vizLoading}
+                  disabled={vizLoading || missingAxis}
                   className="w-full rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium hover:bg-blue-500 disabled:opacity-50"
                 >
                   {vizLoading ? 'Generating...' : 'Generate chart'}
