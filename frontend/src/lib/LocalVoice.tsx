@@ -105,6 +105,6 @@ export function LocalVoice({ locale, disabled, onBusy, onText }: {
       e.target.value = ''
       if (clip) void decode(clip)
     }}/>
-    <span role="status">{phase === 1 ? '● 30 s max' : phase === 9 ? '…' : t[phase || 8]}</span>
+    <span role="status">{phase === 1 ? '● 30 s max' : phase === 9 ? t[5] : t[phase || 8]}</span>
   </div>
 }
