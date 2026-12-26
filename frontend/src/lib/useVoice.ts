@@ -26,9 +26,11 @@ export function speak(text: string, language: string) {
 
 export function useVoice(active: boolean, language: string) {
   const recognition = useRef<Recognition | null>(null)
+  const timeout = useRef<number | undefined>(undefined)
   const [listening, setListening] = useState(false)
 
   useEffect(() => () => {
+    window.clearTimeout(timeout.current)
     if (recognition.current) {
       recognition.current.onerror = null
       recognition.current.onend = null
@@ -41,29 +43,47 @@ export function useVoice(active: boolean, language: string) {
 
   function toggle(onTranscript: (value: string) => void, onError: () => void) {
     if (recognition.current) {
-      recognition.current.stop()
+      const current = recognition.current
+      try {
+        window.clearTimeout(timeout.current)
+        timeout.current = window.setTimeout(() => current.onerror?.(), 2500)
+        current.stop()
+      } catch {
+        current.onerror?.()
+      }
       return
     }
     if (!BrowserRecognition) return
     const recognizer = new BrowserRecognition()
     recognizer.lang = language
+    function finish(failed: boolean) {
+      if (recognition.current !== recognizer) return
+      window.clearTimeout(timeout.current)
+      recognition.current = null
+      recognizer.onresult = recognizer.onerror = recognizer.onend = null
+      setListening(false)
+      if (failed) {
+        onError()
+        try { recognizer.abort() } catch { /* Already closed */ }
+      }
+    }
     recognizer.onresult = (event) => {
       const transcript = event.results[0]?.[0]?.transcript
-      if (transcript) onTranscript(transcript)
+      if (transcript?.trim()) {
+        onTranscript(transcript)
+        finish(false)
+      }
     }
-    recognizer.onerror = onError
-    recognizer.onend = () => {
-      recognition.current = null
-      setListening(false)
-    }
+    recognizer.onerror = () => finish(true)
+    recognizer.onend = () => finish(false)
     try {
       recognition.current = recognizer
-      recognizer.start()
       setListening(true)
+      // Some browser speech services never report an error or end event.
+      timeout.current = window.setTimeout(() => finish(true), 25000)
+      recognizer.start()
     } catch {
-      recognition.current = null
-      setListening(false)
-      onError()
+      finish(true)
     }
   }
 
