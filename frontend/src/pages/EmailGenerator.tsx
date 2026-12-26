@@ -70,12 +70,7 @@ export default function EmailGenerator() {
 
   return (
     <div className="nexus-tool">
-      <div className="nexus-tool__intro">
-        <h3 className="text-lg font-semibold text-white">Email Generator</h3>
-        <p className="mt-1 text-sm text-slate-400">
-          Create an editable email draft from your goal and key details. Review it before sending; this tool does not send emails.
-        </p>
-      </div>
+      <p className="nexus-page-note">Create an editable draft from your goal and key details. Review and copy it when ready.</p>
 
       <form onSubmit={generateDraft} className="nexus-tool__form space-y-5">
         <label className="block space-y-2 text-sm text-slate-300">
