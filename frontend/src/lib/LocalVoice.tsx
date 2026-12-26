@@ -7,6 +7,27 @@ const labels = {
   es: ['Grabar', 'Parar', 'Archivo de voz', 'Cargando modelo…', 'Transcribiendo…', 'Permite el micrófono o elige un archivo.', 'Usa un audio claro de hasta 30 segundos y 5 MB.', 'No se pudo transcribir. Revisa la conexión e inténtalo de nuevo.', 'Audio local · La primera vez se descargan unos 75 MB.'],
 }
 
+function prepareSpeechAudio(decoded: AudioBuffer): Float32Array {
+  // Select the clearest channel rather than dropping speech from a quiet first channel.
+  let audio = decoded.getChannelData(0)
+  let bestEnergy = 0
+  for (let channel = 0; channel < decoded.numberOfChannels; channel++) {
+    const samples = decoded.getChannelData(channel)
+    let energy = 0
+    for (const sample of samples) energy += sample * sample
+    if (energy > bestEnergy) {
+      audio = samples
+      bestEnergy = energy
+    }
+  }
+  let peak = 0
+  for (const sample of audio) peak = Math.max(peak, Math.abs(sample))
+  if (peak < 0.003) return new Float32Array()
+  // Boost quiet inputs without changing loud recordings or clipping the signal.
+  const gain = Math.min(6, 0.8 / peak)
+  return gain > 1 ? audio.map(sample => sample * gain) : audio
+}
+
 export function LocalVoice({ locale, disabled, onBusy, onText }: {
   locale: Locale, disabled: boolean, onBusy: (busy: boolean) => void, onText: (text: string) => void
 }) {
@@ -48,8 +69,9 @@ export function LocalVoice({ locale, disabled, onBusy, onText }: {
       const ctx = new OfflineAudioContext(1, 1, 16000)
       const decoded = await ctx.decodeAudioData(await blob.arrayBuffer())
       if (id !== generation.current) return
-      const audio = decoded.getChannelData(0)
-      if (decoded.duration > 30.5 || !audio.some(v => Math.abs(v) > 0.003)) return finish(6)
+      if (decoded.duration > 30.5) return finish(6)
+      const audio = prepareSpeechAudio(decoded)
+      if (!audio.length) return finish(6)
       const task = new Worker(new URL('./dictation.worker.ts', import.meta.url), { type: 'module' })
       worker.current = task
       task.onerror = () => finish(7)
