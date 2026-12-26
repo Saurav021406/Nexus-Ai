@@ -6,6 +6,7 @@ import { labels, locales, type Locale, type WorkspaceRole } from './lib/locale'
 import Login from './pages/Login'
 import CompleteProfile, { needsProfileSetup } from './pages/CompleteProfile'
 import ResetPassword from './pages/ResetPassword'
+import ExampleAnalysis from './pages/ExampleAnalysis'
 import type { WorkspaceTab } from './pages/UploadDataset'
 import WorkspaceIcon from './pages/WorkspaceIcon'
 import './workspace.css'
@@ -270,7 +271,8 @@ export default function App() {
   }, [metadata])
 
   return <ScreenBoundary area="public">
-    {path === '/privacy' ? <PolicyPage policy="privacy" />
+    {path === '/example-analysis' ? <ExampleAnalysis />
+      : path === '/privacy' ? <PolicyPage policy="privacy" />
       : path === '/terms' ? <PolicyPage policy="terms" />
         : path === '/contact' ? <PublicPage title="Contact support">
           <p>Email us for help signing in, using the workspace, or making a privacy request.</p>

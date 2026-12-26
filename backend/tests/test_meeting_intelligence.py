@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -92,3 +94,19 @@ def test_analyze_meeting_rejects_transcripts_over_limit():
     )
 
     assert response.status_code == 422
+
+
+def test_slow_meeting_analysis_returns_retriable_timeout(monkeypatch):
+    async def slow_provider(*args, **kwargs):
+        await asyncio.sleep(1)
+        pytest.fail("The endpoint should stop waiting before the provider completes")
+
+    monkeypatch.setattr(meeting_router, "MEETING_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(meeting_router.asyncio, "to_thread", slow_provider)
+    response = TestClient(app).post("/meeting-intelligence/analyze", json={
+        "transcript": "Pat will prepare the slides.",
+        "consent_to_ai_processing": True,
+    })
+
+    assert response.status_code == 504
+    assert "Try again" in response.json()["detail"]

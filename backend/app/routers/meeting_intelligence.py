@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.deps import get_current_user, limit_analysis
 from app.services.consensus import get_consensus_json
@@ -14,6 +14,7 @@ from app.services.consensus import get_consensus_json
 router = APIRouter(prefix="/meeting-intelligence", tags=["meeting-intelligence"])
 
 MAX_TRANSCRIPT_LENGTH = 30_000
+MEETING_TIMEOUT_SECONDS = 35
 
 
 class MeetingAnalysisRequest(BaseModel):
@@ -74,18 +75,25 @@ Do not invent owners, deadlines, decisions, or facts. Use null when an owner, de
 </transcript>"""
 
     try:
-        parsed = await run_in_threadpool(
-            get_consensus_json,
-            prompt,
-            temperature=0.1,
-            max_tokens=2500,
-            tier="fast",
-        )
+        async with asyncio.timeout(MEETING_TIMEOUT_SECONDS):
+            parsed = await asyncio.to_thread(
+                get_consensus_json,
+                prompt,
+                temperature=0.1,
+                max_tokens=2500,
+                tier="fast",
+                fast_retries=0,
+            )
         analysis = MeetingAnalysis.model_validate(parsed)
-    except (RuntimeError, ValueError, ValidationError) as error:
+    except TimeoutError as error:
+        raise HTTPException(
+            status_code=504,
+            detail="Meeting analysis took too long. Try again in a moment.",
+        ) from error
+    except (RuntimeError, ValueError) as error:
         raise HTTPException(
             status_code=502,
-            detail=f"Meeting analysis failed: {error}",
+            detail="The AI service could not generate meeting notes. Try again in a moment.",
         ) from error
 
     return analysis.model_dump()

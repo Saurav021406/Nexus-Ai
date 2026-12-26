@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { apiFetch } from '../lib/api'
+import { ApiError, apiFetch } from '../lib/api'
 
 interface MeetingTask {
   task: string
@@ -27,21 +27,29 @@ export default function MeetingIntelligence() {
   const [consent, setConsent] = useState(false)
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryable, setRetryable] = useState(false)
   const [result, setResult] = useState<MeetingResult | null>(null)
 
   async function analyzeTranscript(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setRunning(true)
     setError(null)
-    setResult(null)
+    setRetryable(false)
+    const timeout = AbortSignal.timeout(45_000)
     try {
       const response = await apiFetch('/meeting-intelligence/analyze', {
         method: 'POST',
+        signal: timeout,
         body: JSON.stringify({ transcript: transcript.trim(), consent_to_ai_processing: consent }),
       })
       setResult(response as MeetingResult)
     } catch (requestError) {
-      setError((requestError as Error).message)
+      const canRetry = timeout.aborted || requestError instanceof TypeError || requestError instanceof SyntaxError ||
+        (requestError instanceof ApiError && (requestError.status >= 500 || requestError.status === 429))
+      setRetryable(canRetry)
+      setError(canRetry
+        ? 'Meeting notes aren’t available right now. Your transcript is still here. Try again in a moment.'
+        : (requestError as Error).message)
     } finally {
       setRunning(false)
     }
@@ -82,7 +90,7 @@ export default function MeetingIntelligence() {
           disabled={running || !transcript.trim() || !consent}
           className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {running ? 'Analyzing meeting...' : 'Analyze meeting'}
+          {running ? 'Analyzing meeting...' : retryable ? 'Retry analysis' : 'Analyze meeting'}
         </button>
       </form>
 

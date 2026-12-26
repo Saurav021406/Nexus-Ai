@@ -283,7 +283,7 @@ def _query_all_models(prompt: str, temperature: float, max_tokens: int) -> list[
 # Fast Tier: single-model fast cascade
 # ---------------------------------------------------------------------------
 
-def _query_fast_tier(prompt: str, temperature: float, max_tokens: int) -> ConsensusResult:
+def _query_fast_tier(prompt: str, temperature: float, max_tokens: int, retries: int | None = None) -> ConsensusResult:
     """Fast-path tier: queries Groq first (~300ms), falling back to NVIDIA/Gemma
     only if Groq encounters a failure."""
     order = ["groq", "nvidia", "gemma"]
@@ -293,7 +293,7 @@ def _query_fast_tier(prompt: str, temperature: float, max_tokens: int) -> Consen
         fn = _PROVIDERS[name]
         try:
             text = _call_with_retry(
-                fn, prompt, temperature, max_tokens, retries=_PROVIDER_RETRIES[name]
+                fn, prompt, temperature, max_tokens, retries=_PROVIDER_RETRIES[name] if retries is None else retries
             )
             model_ans = ModelAnswer(name=name, weight=MODEL_WEIGHTS[name], text=text)
             return ConsensusResult(
@@ -457,6 +457,7 @@ def get_consensus(
     temperature: float = 0.7,
     max_tokens: int = 1024,
     tier: str = "full",
+    fast_retries: int | None = None,
 ) -> ConsensusResult:
     """Runs the Hybrid Consensus Engine pipeline:
 
@@ -473,7 +474,7 @@ def get_consensus(
 
     Raises RuntimeError only if all three providers fail."""
     if tier == "fast":
-        return _query_fast_tier(prompt, temperature, max_tokens)
+        return _query_fast_tier(prompt, temperature, max_tokens, fast_retries)
 
     answers = _query_all_models(prompt, temperature, max_tokens)
     ok_answers = [a for a in answers if a.ok]
@@ -506,6 +507,7 @@ def get_consensus_json(
     temperature: float = 0.7,
     max_tokens: int = 2048,
     tier: str = "full",
+    fast_retries: int | None = None,
 ) -> dict:
     """Same as get_consensus(), but parses the winning answer as JSON (after
     stripping ```json code fences, since every provider here occasionally
@@ -522,7 +524,8 @@ def get_consensus_json(
     included) only if that also fails - callers already wrap this in their
     own try/except with safe defaults, so a clear message here matters more
     than the exception type."""
-    result = get_consensus(prompt, temperature=temperature, max_tokens=max_tokens, tier=tier)
+    options = {"fast_retries": fast_retries} if fast_retries is not None else {}
+    result = get_consensus(prompt, temperature=temperature, max_tokens=max_tokens, tier=tier, **options)
     text = result.answer.replace("```json", "").replace("```", "").strip()
 
     try:

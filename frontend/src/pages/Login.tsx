@@ -267,7 +267,7 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
         <form ref={formRef} onSubmit={handleSubmit} className="space-y-6">
           <header className="space-y-2">
             <h1 ref={isSignUp ? signupHeading : undefined} tabIndex={isSignUp ? -1 : undefined} className="nexus-auth-heading">
-              {isResendConfirmation ? 'Resend confirmation email' : isForgotPassword ? 'Reset your password' : isSignIn ? 'Welcome back' : 'Create your account'}
+              {isResendConfirmation ? 'Resend confirmation email' : isForgotPassword ? 'Reset your password' : isSignIn ? 'Sign in to Nexus AI' : 'Create your account'}
             </h1>
             {isSignUp && <p className="nexus-muted">Use an email address you can access. We’ll send you a link to confirm it.</p>}
             {isForgotPassword && <p className="nexus-muted">Enter your account email to get a reset link.</p>}
@@ -403,6 +403,9 @@ export default function Login({ onLoggedIn, signedIn = false }: { onLoggedIn: ()
                 >
                   {isSignIn ? 'Create account' : 'Sign in'}
                 </button>
+                {isSignIn && <a href="/example-analysis" className="mt-2 block text-emerald-200 underline">
+                  See an example analysis
+                </a>}
               </p>
             )}
           </div>

@@ -1837,26 +1837,34 @@ export default function UploadDataset({
           direction: rootCauseDirection,
           segment_columns: segments.length ? segments : null,
         }
+    const timeout = AbortSignal.timeout(45_000)
+    const unavailable = includeAi
+      ? 'The AI commentary service did not return a result. Your calculated results are still available. Try again below.'
+      : 'Root Cause did not receive a result. Wait a moment and run the analysis again. Your selections are still here.'
     try {
       const headers = await authHeader()
       const response = await fetch(`${API_BASE_URL}/root-cause/analyze`, {
         method: 'POST',
-        signal: controller.signal,
+        signal: AbortSignal.any([controller.signal, timeout]),
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
+      const data = await response.json().catch(() => null)
       if (!response.ok) {
-        const errBody = await response.json().catch(() => ({}))
-        throw new Error(errBody.detail || `Root cause analysis failed (${response.status})`)
+        throw new Error(typeof data?.detail === 'string' ? data.detail : unavailable)
       }
-      const data = await response.json()
+      if (!data?.period_before || !data?.period_after || !data?.business_summary || !Array.isArray(data.top_contributors)) {
+        throw new Error(unavailable)
+      }
       if (!controller.signal.aborted) {
         lastRootCausePayload.current = payload
         setRootCauseResult(data)
-        if (includeAi && !data.ai_summary_available) setRootCauseError('AI commentary is unavailable. The calculated results are ready below.')
+        if (includeAi && !data.ai_summary_available) setRootCauseError(unavailable)
       }
     } catch (err) {
-      if (!controller.signal.aborted) setRootCauseError((err as Error).message)
+      if (!controller.signal.aborted) {
+        setRootCauseError(timeout.aborted || err instanceof TypeError ? unavailable : (err as Error).message)
+      }
     } finally {
       if (rootCauseRequest.current === controller) {
         rootCauseRequest.current = null
