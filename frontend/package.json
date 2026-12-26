@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@huggingface/transformers": "3.8.1",
     "@supabase/supabase-js": "^2.45.4",
     "plotly.js": "4.4.0",
     "plotly.js-cartesian-dist-min": "3.7.0",

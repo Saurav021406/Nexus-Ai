@@ -22,6 +22,7 @@ import { chartSelection, ChartRows, DashboardSettings, type ChartRecipe, type Ch
 import ReportBuilder, { emptyReportDraft, maxReportItems, type ReportDraft, type ReportItem } from './ReportBuilder'
 import { apiFetch } from '../lib/api'
 import { labels, locales, type Locale, type WorkspaceRole } from '../lib/locale'
+import { LocalVoice } from '../lib/LocalVoice'
 import { speak, useVoice } from '../lib/useVoice'
 
 const WorkspacePlot = lazy(() => import('./WorkspacePlot'))
@@ -722,6 +723,8 @@ export default function UploadDataset({
   const canEdit = role !== 'viewer'
   const [autoSpeak, setAutoSpeak] = useState(false)
   const [verifyCalculation, setVerifyCalculation] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
+  const localSpeech = typeof WebAssembly !== 'undefined' && typeof OfflineAudioContext !== 'undefined' && typeof Worker !== 'undefined'
   const voice = useVoice(activeTab === 'chat', locales[locale].speech)
   const [result, setResult] = useState<AnalysisResult | null>(null)
   const [versionTarget, setVersionTarget] = useState<{ id: string; filename: string } | null>(null)
@@ -1535,7 +1538,7 @@ export default function UploadDataset({
   }
 
   async function askQuestion(text: string, history = messages, verified = verifyCalculation) {
-    if (!result || !text.trim() || asking || voice.listening || chatRequest.current) return
+    if (!result || !text.trim() || asking || transcribing || voice.listening || chatRequest.current) return
     const controller = new AbortController()
     chatRequest.current = controller
     retryVerification.current = verified
@@ -3536,7 +3539,7 @@ export default function UploadDataset({
                 disabled={asking}
                 className="min-w-[9rem] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-500 disabled:opacity-50"
               />
-              {voice.supported && (
+              {!localSpeech && voice.supported && (
                 <button className="nexus-utility" type="button" disabled={asking} aria-pressed={voice.listening}
                   onClick={() => {
                     setChatError(null)
@@ -3548,11 +3551,16 @@ export default function UploadDataset({
               )}
               <button
                 type="submit"
-                disabled={asking || voice.listening || !question.trim()}
+                disabled={asking || transcribing || voice.listening || !question.trim()}
                 className="nexus-primary"
               >
                 {t.ask}
               </button>
+              {localSpeech && <LocalVoice onBusy={setTranscribing} key={JSON.stringify([locale, result.dataset_id])} locale={locale} disabled={asking || voice.listening}
+                onText={text => {
+                  setChatError(null)
+                  setQuestion(current => [current.trim(), text].filter(Boolean).join(' ').slice(0, 1000))
+                }} />}
             </form>
           </div>
 
