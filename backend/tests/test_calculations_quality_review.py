@@ -48,6 +48,24 @@ def test_evidence_csv_neutralizes_formulas_in_text_and_retains_numeric_values():
     ]
 
 
+def test_chat_calculates_dictated_sales_breakdown_without_model(monkeypatch):
+    sales = pd.DataFrame({"Sales": [100, 200, 300], "Region": ["North", "West", "North"]})
+    monkeypatch.setattr(chat, "is_document_dataset", lambda *_: False)
+    monkeypatch.setattr(chat, "get_dataset_dataframe", lambda *_: sales)
+
+    def unexpected_model_call(*args, **kwargs):
+        pytest.fail("Grouped totals should be computed from the dataset")
+
+    monkeypatch.setattr(chat, "get_consensus", unexpected_model_call)
+    response = _client(chat.router).post("/chat", json={
+        "dataset_id": "sales-test", "question": "Show Total Sales by Region.",
+    })
+    assert response.status_code == 200
+    calculation = response.json()["calculation"]
+    assert calculation["total"]["value"] == 600
+    assert {row["label"]: row["value"] for row in calculation["groups"]} == {"North": 400, "West": 200}
+
+
 def test_chat_executes_model_plan_without_giving_it_source_rows(monkeypatch):
     data = pd.DataFrame({"Region": ["North", "North", "Private row"], "Revenue": [10, 20, 9000]})
     monkeypatch.setattr(chat, "is_document_dataset", lambda *_: False)

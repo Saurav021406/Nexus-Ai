@@ -161,7 +161,7 @@ async def chat_with_dataset(payload: ChatRequest, user=Depends(get_current_user)
         if document:
             raise HTTPException(400, "Verified calculations require a tabular dataset.")
         return await run_in_threadpool(_verified_calculation, payload, user.id)
-    cache_question = f"{user.id}:{payload.language}:{'doc' if document else 'table-v2'}:{payload.question}"
+    cache_question = f"{user.id}:{payload.language}:{'doc' if document else 'table-v3'}:{payload.question}"
     if not payload.history:
         cached = await run_in_threadpool(get_cached_response, payload.dataset_id, cache_question)
         if cached is not None:
@@ -199,6 +199,12 @@ def _exact_calculation_plan(question: str, dataframe) -> CalculationPlan | None:
     ):
         return CalculationPlan(metric=MetricDefinition(operation="count"))
     simple = re.fullmatch(r"(sum|total|mean|average) of (.+)", question, flags=re.IGNORECASE)
+    spoken_group = re.fullmatch(
+        r"(?:(?:show(?: me)?|give me|calculate|what is)\s+(?:the\s+)?)?"
+        r"(sum|total|mean|average)\s+(?:of\s+)?(.+ by .+)",
+        question, flags=re.IGNORECASE,
+    )
+    simple = simple or spoken_group
     if simple:
         def exact_column(text: str):
             name = text.strip(" \"'`").casefold()
