@@ -7,6 +7,7 @@ export const locales = {
 export type Locale = keyof typeof locales
 
 const en = {
+  chatTimeout: 'Your question timed out. Use Retry question to try again.',
   workspace: 'Data workspace', tools: 'Workspace tools', language: 'Language', signOut: 'Sign out',
   home: 'Home', upload: 'Import data', profile: 'Data profile', clean: 'Clean data', eda: 'Explore data', visualize: 'Visualize',
   analysis: 'Analysis & reports', agent: 'Multi-agent', chat: 'Ask your data', forecast: 'Forecast', automl: 'AutoML',
@@ -36,6 +37,7 @@ const en = {
 
 type Labels = Record<keyof typeof en, string>
 const hi: Labels = {
+  chatTimeout: 'सवाल का जवाब समय पर नहीं मिला। फिर से कोशिश करें।',
   workspace: 'डेटा कार्यक्षेत्र', tools: 'कार्यक्षेत्र के टूल', language: 'भाषा', signOut: 'साइन आउट',
   home: 'होम', upload: 'डेटा इम्पोर्ट करें', profile: 'डेटा प्रोफ़ाइल', clean: 'डेटा साफ़ करें', eda: 'डेटा का विश्लेषण', visualize: 'चार्ट',
   analysis: 'विश्लेषण और रिपोर्ट', agent: 'मल्टी-एजेंट', chat: 'डेटा से पूछें', forecast: 'पूर्वानुमान', automl: 'AutoML',
@@ -63,6 +65,7 @@ const hi: Labels = {
 }
 
 const es: Labels = {
+  chatTimeout: 'La pregunta agotó el tiempo de espera. Inténtalo de nuevo.',
   workspace: 'Espacio de datos', tools: 'Herramientas', language: 'Idioma', signOut: 'Cerrar sesión',
   home: 'Inicio', upload: 'Importar datos', profile: 'Perfil de datos', clean: 'Limpiar datos', eda: 'Explorar datos', visualize: 'Visualizar',
   analysis: 'Análisis e informes', agent: 'Multiagente', chat: 'Consulta tus datos', forecast: 'Pronóstico', automl: 'AutoML',

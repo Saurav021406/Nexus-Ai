@@ -1542,6 +1542,11 @@ export default function UploadDataset({
     const controller = new AbortController()
     chatRequest.current = controller
     retryVerification.current = verified
+    let timedOut = false
+    const deadline = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, 90000)
 
     const userMessage: ChatMessage = { role: 'user', content: text.trim() }
     const nextMessages = [...history, userMessage]
@@ -1552,7 +1557,7 @@ export default function UploadDataset({
 
     try {
       const headers = await authHeader()
-      const response = await fetch(`${API_BASE_URL}/chat`, {
+      const options = {
         method: 'POST',
         signal: controller.signal,
         headers: { ...headers, 'Content-Type': 'application/json' },
@@ -1563,11 +1568,19 @@ export default function UploadDataset({
           verify_calculation: result.kind !== 'document' && verified,
           history: history.slice(-12).map(({ role, content }) => ({ role, content })),
         }),
-      })
+      }
+      const url = `${API_BASE_URL}/chat`
+      let response = await fetch(url, options)
+      if ([502, 503, 504].includes(response.status) && !controller.signal.aborted) {
+        await response.body?.cancel()
+        response = await fetch(url, options)
+      }
 
       if (!response.ok) {
         const errBody = await response.json().catch(() => ({}))
-        throw new Error(errBody.detail || `Chat failed (${response.status})`)
+        throw new Error(errBody.detail || ([502, 503, 504].includes(response.status)
+          ? t.chatTimeout
+          : `Chat failed (${response.status})`))
       }
 
       const data = await response.json()
@@ -1580,8 +1593,11 @@ export default function UploadDataset({
       ])
       setTimeout(() => chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50)
     } catch (err) {
-      if (!controller.signal.aborted) setChatError((err as Error).message)
+      if (chatRequest.current === controller && (timedOut || !controller.signal.aborted)) {
+        setChatError(timedOut ? t.chatTimeout : (err as Error).message)
+      }
     } finally {
+      window.clearTimeout(deadline)
       if (chatRequest.current === controller) {
         chatRequest.current = null
         setAsking(false)
