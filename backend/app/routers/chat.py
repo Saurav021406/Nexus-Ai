@@ -217,6 +217,8 @@ def _exact_calculation_plan(question: str, dataframe) -> CalculationPlan | None:
         grouped = re.fullmatch(r"(.+) by (.+)", simple[2], flags=re.IGNORECASE)
         if grouped:
             measure, group_by = map(exact_column, grouped.groups())
+            if group_by is None and operation == "sum":
+                group_by = exact_column(re.sub(r"\s+and\s+(?:the\s+)?grand\s+total$", "", grouped[2], flags=re.IGNORECASE))
             if measure and group_by:
                 return CalculationPlan(metric=MetricDefinition(operation=operation, column=measure), group_by=group_by)
     return None

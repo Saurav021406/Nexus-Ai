@@ -33,6 +33,7 @@ export function LocalVoice({ locale, disabled, onBusy, onText }: {
 }) {
   const t = labels[locale]
   const [phase, setPhase] = useState(0)
+  const [captureError, setCaptureError] = useState('')
   const file = useRef<HTMLInputElement>(null)
   const mic = useRef<MediaRecorder | null>(null)
   const worker = useRef<Worker | null>(null)
@@ -90,8 +91,8 @@ export function LocalVoice({ locale, disabled, onBusy, onText }: {
 
   async function record() {
     const id = generation.current
+    setCaptureError('')
     setPhase(9)
-    timer.current = window.setTimeout(() => finish(5), 20000)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const stop = () => stream.getTracks().forEach(track => track.stop())
@@ -107,8 +108,10 @@ export function LocalVoice({ locale, disabled, onBusy, onText }: {
       setPhase(1)
       window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => recorder.stop(), 29000)
-    } catch {
-      if (id === generation.current) finish(5)
+    } catch (error) {
+      if (id !== generation.current) return
+      if (error instanceof DOMException) setCaptureError(error.name)
+      finish(5)
     }
   }
 
@@ -120,13 +123,15 @@ export function LocalVoice({ locale, disabled, onBusy, onText }: {
           mic.current.stop()
         } else if (busy) finish(0)
         else void record()
-      }}>{t[busy ? 1 : 0]}</button>
+      }}>{phase === 1 ? t[1] : busy ? ({ en: 'Cancel', hi: 'रद्द करें', es: 'Cancelar' }[locale]) : t[0]}</button>
     <button type="button" className="nexus-utility" disabled={disabled || busy} onClick={() => file.current?.click()}>{t[2]}</button>
     <input ref={file} hidden type="file" accept="audio/*" aria-label={t[2]} onChange={e => {
       const clip = e.target.files?.[0]
       e.target.value = ''
       if (clip) void decode(clip)
     }}/>
-    <span role="status">{phase === 1 ? '● 30 s max' : phase === 9 ? t[5] : t[phase || 8]}</span>
+    <span role="status">{phase === 1
+      ? ({ en: '● Listening · 30 s max', hi: '● सुन रहा है · 30 सेकंड', es: '● Escuchando · 30 s' }[locale])
+      : phase === 9 ? t[5] : t[phase || 8]}{phase === 5 && captureError && ` (${captureError})`}</span>
   </div>
 }

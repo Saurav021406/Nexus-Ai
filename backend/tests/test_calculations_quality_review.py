@@ -48,7 +48,8 @@ def test_evidence_csv_neutralizes_formulas_in_text_and_retains_numeric_values():
     ]
 
 
-def test_chat_calculates_dictated_sales_breakdown_without_model(monkeypatch):
+@pytest.mark.parametrize("question", ["Show Total Sales by Region.", "Show total sales by region and the grand total."])
+def test_chat_calculates_dictated_sales_breakdown_without_model(monkeypatch, question):
     sales = pd.DataFrame({"Sales": [100, 200, 300], "Region": ["North", "West", "North"]})
     monkeypatch.setattr(chat, "is_document_dataset", lambda *_: False)
     monkeypatch.setattr(chat, "get_dataset_dataframe", lambda *_: sales)
@@ -58,7 +59,7 @@ def test_chat_calculates_dictated_sales_breakdown_without_model(monkeypatch):
 
     monkeypatch.setattr(chat, "get_consensus", unexpected_model_call)
     response = _client(chat.router).post("/chat", json={
-        "dataset_id": "sales-test", "question": "Show Total Sales by Region.",
+        "dataset_id": "sales-test", "question": question,
     })
     assert response.status_code == 200
     calculation = response.json()["calculation"]
