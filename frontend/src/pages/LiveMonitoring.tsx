@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { apiFetch } from '../lib/api'
 
 interface MonitorRule {
@@ -36,7 +36,7 @@ interface MonitorPreview {
 
 const inputClass = 'block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600'
 
-export default function LiveMonitoring() {
+export default function LiveMonitoring({ canEdit }: { canEdit: boolean }) {
   const [name, setName] = useState('')
   const [sourceTable, setSourceTable] = useState('')
   const [metricColumn, setMetricColumn] = useState('')
@@ -51,9 +51,9 @@ export default function LiveMonitoring() {
   )
   const [running, setRunning] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [pollSeconds, setPollSeconds] = useState(300)
+  const [emailAvailable, setEmailAvailable] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const hasLoadedAlerts = useRef(false)
-  const seenAlertIds = useRef(new Set<string>())
 
   const loadMonitoringData = useCallback(async () => {
     try {
@@ -62,21 +62,9 @@ export default function LiveMonitoring() {
         apiFetch('/monitoring/alerts'),
       ])
       setRules((rulesResponse as { rules: MonitorRule[] }).rules)
-      const nextAlerts = (alertsResponse as { alerts: MonitorAlert[] }).alerts
-      if (hasLoadedAlerts.current && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        for (const alert of nextAlerts) {
-          if (!seenAlertIds.current.has(alert.id)) {
-            const notification = new Notification(`Nexus AI alert: ${alert.rule_name}`, {
-              body: alert.message,
-              tag: alert.id,
-            })
-            notification.onclick = () => window.focus()
-          }
-        }
-      }
-      for (const alert of nextAlerts) seenAlertIds.current.add(alert.id)
-      hasLoadedAlerts.current = true
-      setAlerts(nextAlerts)
+      setPollSeconds(rulesResponse.poll_interval_seconds)
+      setEmailAvailable(rulesResponse.email_available)
+      setAlerts((alertsResponse as { alerts: MonitorAlert[] }).alerts)
       setError(null)
     } catch (requestError) {
       setError((requestError as Error).message)
@@ -155,6 +143,7 @@ export default function LiveMonitoring() {
       setEmailEnabled(false)
       setPreview(null)
       await loadMonitoringData()
+      window.dispatchEvent(new Event('nexus:alerts-changed'))
     } catch (requestError) {
       setError((requestError as Error).message)
     } finally {
@@ -167,6 +156,7 @@ export default function LiveMonitoring() {
     try {
       await apiFetch(`/monitoring/rules/${encodeURIComponent(ruleId)}`, { method: 'DELETE' })
       await loadMonitoringData()
+      window.dispatchEvent(new Event('nexus:alerts-changed'))
     } catch (requestError) {
       setError((requestError as Error).message)
     }
@@ -177,6 +167,7 @@ export default function LiveMonitoring() {
     try {
       await apiFetch(`/monitoring/alerts/${encodeURIComponent(alertId)}/acknowledge`, { method: 'POST' })
       await loadMonitoringData()
+      window.dispatchEvent(new Event('nexus:alerts-changed'))
     } catch (requestError) {
       setError((requestError as Error).message)
     }
@@ -184,20 +175,15 @@ export default function LiveMonitoring() {
 
   return (
     <div className="nexus-tool">
-      <div className="nexus-tool__intro">
-        <h3 className="text-lg font-semibold text-white">Live Monitoring &amp; Alerts</h3>
-        <p className="mt-1 text-sm text-slate-400">
-          Check a Supabase KPI every 5 minutes and get an in-app alert when it crosses your threshold.
-        </p>
-        <p className="mt-2 text-xs leading-5 text-slate-500">
-          For safety and accurate totals, monitor a public table or view that returns exactly one row for your
-          signed-in user, with a <code>user_id</code> column and a numeric KPI column. Create a Postgres view to
-          aggregate transaction data. The monitor filters by your user ID and reads only the selected metric.
-        </p>
-      </div>
+      <p className="nexus-page-note">
+        Check a Supabase metric every {pollSeconds / 60} minutes and get an alert when it crosses your threshold.
+      </p>
 
-      <form onSubmit={createMonitor} className="nexus-tool__form space-y-5">
-        <h4 className="font-medium text-white">Create a monitor</h4>
+      {canEdit && <form onSubmit={createMonitor} className="nexus-tool__form space-y-5">
+        <h2 className="font-medium text-white">Create a monitor</h2>
+        <p className="nexus-muted">
+          Use a public table or view with a numeric metric and one row for your <code>user_id</code>.
+        </p>
         <label className="block space-y-2 text-sm text-slate-300">
           Monitor name
           <input
@@ -279,14 +265,15 @@ export default function LiveMonitoring() {
         <label className="flex items-start gap-2 text-sm text-slate-300">
           <input
             type="checkbox"
-            checked={emailEnabled}
+            checked={emailAvailable && emailEnabled}
+            disabled={!emailAvailable}
             onChange={(event) => setEmailEnabled(event.target.checked)}
             className="mt-1 accent-blue-500"
           />
           <span>
             Also email me at my account address when this alert fires.
             <span className="mt-1 block text-xs text-slate-500">
-              Requires SMTP settings on the backend; email delivery is attempted once per threshold crossing.
+              {emailAvailable ? 'Email is sent once per threshold crossing.' : 'Configure SMTP on the backend to enable email.'}
             </span>
           </span>
         </label>
@@ -301,7 +288,7 @@ export default function LiveMonitoring() {
         >
           {running ? 'Saving monitor...' : 'Create monitor'}
         </button>
-      </form>
+      </form>}
 
       {error && <p role="alert" className="rounded-lg border border-red-800 bg-red-950/40 p-3 text-sm text-red-300">{error}</p>}
 
@@ -326,13 +313,13 @@ export default function LiveMonitoring() {
               <span className={`rounded-full px-2 py-1 text-xs ${rule.is_triggered ? 'bg-amber-500/10 text-amber-300' : 'bg-emerald-500/10 text-emerald-300'}`}>
                 {rule.is_triggered ? 'Threshold crossed' : 'Normal'}
               </span>
-              <button
+              {canEdit && <button
                 type="button"
                 onClick={() => void deleteMonitor(rule.id)}
                 className="text-xs text-slate-400 transition hover:text-red-300"
               >
                 Delete
-              </button>
+              </button>}
             </div>
           </article>
         ))}
