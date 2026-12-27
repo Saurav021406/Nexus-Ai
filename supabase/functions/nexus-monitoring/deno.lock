@@ -1,0 +1,11 @@
+{
+  "version": "4",
+  "specifiers": {
+    "npm:nodemailer@11.4.1": "11.4.1"
+  },
+  "npm": {
+    "nodemailer@11.4.1": {
+      "integrity": "sha512-Vfj6SpGMgdMBoWm9YD3Z90aNNc8Aln5fUYFeaBebKzcAsgTJ1oBqqW/QqtQOHVbBlyMkl+6W/1ms2B7tz7K+zg=="
+    }
+  }
+}

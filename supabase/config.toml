@@ -1,0 +1,5 @@
+project_id = "nexus-ai"
+
+[functions.nexus-monitoring]
+# The scheduled request authenticates with its own Vault secret.
+verify_jwt = false

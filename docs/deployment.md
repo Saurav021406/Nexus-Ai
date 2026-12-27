@@ -46,7 +46,7 @@ Configure `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` (or the legacy anon key), `
 
 Add `workspace.nexusai.prod.page` to the Cloudflare Turnstile widget. In Supabase Auth URL Configuration, set the Site URL to `https://workspace.nexusai.prod.page` and add that origin and `https://workspace.nexusai.prod.page/?mode=reset-password` to the redirect list. Verify a test recovery link lands on the new host.
 
-Blitz Free sleeps after 30 minutes without visitors. Open the public page in a browser to wake it before testing the API. Monitoring runs while the backend is awake. Supabase sends signup and recovery emails independently of Blitz. Verify delivery to a test mailbox after configuring Supabase SMTP.
+Blitz Free sleeps after 30 minutes without visitors. Open the public page in a browser to wake it before testing the API. Supabase Cron checks monitoring rules every five minutes, including while Blitz sleeps. Supabase Auth handles signup and recovery emails.
 
 ## Optional Clerk and Resend migration
 
@@ -79,7 +79,9 @@ After a new signup confirms their email, the app asks for a name and an optional
 
 ## Live Monitoring email alerts
 
-The backend checks KPIs every five minutes while it is running. A threshold crossing creates one persistent alert until the KPI returns to normal. The signed-in workspace shows unread alerts across tools. Browser notifications require permission from **Live monitoring** and work while the workspace is open.
+The Blitz deployment uses Supabase Cron to call the `nexus-monitoring` Edge Function. It checks up to 50 active rules per run, starting with the least recently checked. FastAPI can also check rules while awake. Both use the same database transaction to record a threshold crossing once. A rule can send reminder alerts if its owner configures a repeat interval. The signed-in workspace shows unread alerts across tools. Browser notifications require permission from **Live monitoring** and work while the workspace is open.
+
+For another Supabase project, apply the monitoring tables and numbered migrations, then store that project's HTTPS Supabase URL in Vault as `nexus_monitoring_project_url`. Set `NEXUS_SMTP_PASSWORD` in Edge Function Secrets to the dedicated Nexus AI Gmail app password and deploy `nexus-monitoring` with the checked-in function configuration. The setup migration generates the private schedule credential. The function uses Gmail over TLS on port 465. Check both the Cron run and the function response. An HTTP 200 response includes the numbers checked, sent and failed. To verify delivery, cross a threshold on an email-enabled test rule and check its recipient inbox.
 
 To enable the per-monitor **Also email me** option, set these values in `backend/.env` and restart the backend:
 
