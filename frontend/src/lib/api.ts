@@ -19,7 +19,19 @@ export async function apiRequest(path: string, options: RequestInit = {}) {
     headers.set('Authorization', `Bearer ${session.access_token}`)
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  const send = () => fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  let response = await send()
+  if (response.status === 401 && session && (options.method ?? 'GET').toUpperCase() === 'GET') {
+    const current = (await supabase.auth.getSession()).data.session
+    if (current?.user.id === session.user.id) {
+      const renewed = current.access_token === session.access_token
+        ? (await supabase.auth.refreshSession()).data.session : current
+      if (renewed?.user.id === session.user.id && !options.signal?.aborted) {
+        headers.set('Authorization', `Bearer ${renewed.access_token}`)
+        response = await send()
+      }
+    }
+  }
 
   if (!response.ok) {
     const body = await response.json().catch(() => null)
