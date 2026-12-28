@@ -48,7 +48,11 @@ def test_evidence_csv_neutralizes_formulas_in_text_and_retains_numeric_values():
     ]
 
 
-@pytest.mark.parametrize("question", ["Show Total Sales by Region.", "Show total sales by region and the grand total."])
+@pytest.mark.parametrize("question", [
+    "Show Total Sales by Region.",
+    "Show total sales by region and the grand total.",
+    "Showtotal sales by region and the grand total.",
+])
 def test_chat_calculates_dictated_sales_breakdown_without_model(monkeypatch, question):
     sales = pd.DataFrame({"Sales": [100, 200, 300], "Region": ["North", "West", "North"]})
     monkeypatch.setattr(chat, "is_document_dataset", lambda *_: False)

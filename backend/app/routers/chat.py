@@ -200,7 +200,7 @@ def _exact_calculation_plan(question: str, dataframe) -> CalculationPlan | None:
         return CalculationPlan(metric=MetricDefinition(operation="count"))
     simple = re.fullmatch(r"(sum|total|mean|average) of (.+)", question, flags=re.IGNORECASE)
     spoken_group = re.fullmatch(
-        r"(?:(?:show(?: me)?|give me|calculate|what is)\s+(?:the\s+)?)?"
+        r"(?:(?:show(?: me)?|give me|calculate|what is)\s*(?:the\s+)?)?"
         r"(sum|total|mean|average)\s+(?:of\s+)?(.+ by .+)",
         question, flags=re.IGNORECASE,
     )
