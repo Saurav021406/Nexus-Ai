@@ -206,6 +206,7 @@ function SessionApp({ account }: { account: boolean }) {
   const [session, setSession] = useState<Session | null>(null)
   const [loadingSession, setLoadingSession] = useState(true)
   const [sessionError, setSessionError] = useState(false)
+  const [signInRequired, setSignInRequired] = useState(false)
   const [accountDeleted, setAccountDeleted] = useState(false)
   const [locale, setLocale] = useState<Locale>(() => {
     const saved = window.localStorage.getItem('nexus-locale')
@@ -222,6 +223,8 @@ function SessionApp({ account }: { account: boolean }) {
 
   useEffect(() => {
     let active = true
+    const requireSignIn = () => setSignInRequired(true)
+    window.addEventListener('nexus:sign-in-required', requireSignIn)
     const { data: listener } = supabase.auth.onAuthStateChange((event, newSession) => {
       setSession(newSession)
       if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true)
@@ -230,7 +233,11 @@ function SessionApp({ account }: { account: boolean }) {
       if (active) setSession(data.session)
     }).catch(() => { if (active) setSessionError(true) })
       .finally(() => { if (active) setLoadingSession(false) })
-    return () => { active = false; listener.subscription.unsubscribe() }
+    return () => {
+      active = false
+      listener.subscription.unsubscribe()
+      window.removeEventListener('nexus:sign-in-required', requireSignIn)
+    }
   }, [])
 
   if (loadingSession) return <p role="status" className="nexus-loading">{labels[locale].load}</p>
@@ -251,8 +258,9 @@ function SessionApp({ account }: { account: boolean }) {
     setPasswordRecovery(false)
     window.history.replaceState(null, '', window.location.pathname)
   }} />
-  if (!session || authMode === 'forgot-password') return <ScreenBoundary area="auth">
-    <Login onLoggedIn={() => {}} signedIn={Boolean(session)} />
+  if (!session || signInRequired || authMode === 'forgot-password') return <ScreenBoundary area="auth">
+    {signInRequired && <p role="alert" className="nexus-warning">Your session needs verification. Please sign in again to continue.</p>}
+    <Login onLoggedIn={() => setSignInRequired(false)} signedIn={Boolean(session) && !signInRequired} />
   </ScreenBoundary>
   if (account) return <AccountSettings session={session} onDeleted={() => { setAccountDeleted(true); setSession(null) }} />
   if (needsProfileSetup(session.user)) return <CompleteProfile key={session.user.id} user={session.user} />

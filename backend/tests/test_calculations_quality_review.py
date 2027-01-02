@@ -50,6 +50,7 @@ def test_evidence_csv_neutralizes_formulas_in_text_and_retains_numeric_values():
 
 @pytest.mark.parametrize("question", [
     "Show Total Sales by Region.",
+    "Show total sales by region and the overall total",
     "Show total sales by region and the grand total.",
     "Showtotal sales by region and the grand total.",
 ])

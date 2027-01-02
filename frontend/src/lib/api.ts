@@ -20,6 +20,7 @@ export async function apiRequest(path: string, options: RequestInit = {}) {
   }
 
   const send = () => fetch(`${API_BASE_URL}${path}`, { ...options, headers })
+  let sentToken = session?.access_token
   let response = await send()
   if (response.status === 401 && session && (options.method ?? 'GET').toUpperCase() === 'GET') {
     const current = (await supabase.auth.getSession()).data.session
@@ -28,12 +29,20 @@ export async function apiRequest(path: string, options: RequestInit = {}) {
         ? (await supabase.auth.refreshSession()).data.session : current
       if (renewed?.user.id === session.user.id && !options.signal?.aborted) {
         headers.set('Authorization', `Bearer ${renewed.access_token}`)
+        sentToken = renewed.access_token
         response = await send()
       }
     }
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !options.signal?.aborted) {
+      const current = (await supabase.auth.getSession()).data.session
+      if (!current || current.access_token === sentToken) {
+        window.dispatchEvent(new Event('nexus:sign-in-required'))
+      }
+      throw new ApiError('Please sign in again to continue.', 401)
+    }
     const body = await response.json().catch(() => null)
     throw new ApiError(typeof body?.detail === 'string' ? body.detail : `Request failed (${response.status})`, response.status)
   }
